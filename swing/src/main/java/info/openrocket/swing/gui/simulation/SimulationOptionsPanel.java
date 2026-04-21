@@ -319,6 +319,10 @@ class SimulationOptionsPanel extends JPanel {
 				conditions.setGeodeticComputation(preferences.getEnum(
 						ApplicationPreferences.GEODETIC_COMPUTATION,
 						GeodeticComputationStrategy.SPHERICAL));
+				conditions.setRecoverySpeedWarning(preferences.getRecoverySpeedWarning());
+				conditions.setDrogueLowSpeedWarning(preferences.getDrogueLowSpeedWarning());
+				conditions.setRecoveryDrogueMainHighSpeedWarning(preferences.getRecoveryDrogueMainHighSpeedWarning());
+				conditions.setRecoveryDrogueMainLowSpeedWarning(preferences.getRecoveryDrogueMainLowSpeedWarning());
 			}
 		});
 
@@ -331,14 +335,68 @@ class SimulationOptionsPanel extends JPanel {
 				preferences.setTimeStep(conditions.getTimeStep());
 				preferences.setMaxSimulationTime(conditions.getMaxSimulationTime());
 				preferences.setGeodeticComputation(conditions.getGeodeticComputation());
+				preferences.setRecoverySpeedWarning(conditions.getRecoverySpeedWarning());
+				preferences.setDrogueLowSpeedWarning(conditions.getDrogueLowSpeedWarning());
+				preferences.setRecoveryDrogueMainHighSpeedWarning(conditions.getRecoveryDrogueMainHighSpeedWarning());
+				preferences.setRecoveryDrogueMainLowSpeedWarning(conditions.getRecoveryDrogueMainLowSpeedWarning());
 			}
 		});
 
+		// Recovery speed warnings sub-panel (inside Simulator options)
+		JPanel recoveryWarningsPanel = new JPanel(new MigLayout("fill"));
+		recoveryWarningsPanel.setBorder(BorderFactory.createTitledBorder(trans.get("simedtdlg.border.RecoveryWarnings")));
+
+		JPanel recoveryWarningsGrid = new JPanel(new MigLayout("insets 0, fill", "[grow][min!][min!][]"));
+
+		label = new JLabel(trans.get("simedtdlg.lbl.RecoverySpeedWarning"));
+		label.setToolTipText(trans.get("simedtdlg.lbl.ttip.RecoverySpeedWarning"));
+		recoveryWarningsGrid.add(label, "gapright para");
+		m = new DoubleModel(conditions, "RecoverySpeedWarning", UnitGroup.UNITS_VELOCITY, 0);
+		spin = new JSpinner(m.getSpinnerModel());
+		spin.setEditor(new SpinnerEditor(spin));
+		spin.setToolTipText(trans.get("simedtdlg.lbl.ttip.RecoverySpeedWarning"));
+		recoveryWarningsGrid.add(spin, "");
+		recoveryWarningsGrid.add(new UnitSelector(m), "wrap");
+
+		label = new JLabel(trans.get("simedtdlg.lbl.DrogueLowSpeedWarning"));
+		label.setToolTipText(trans.get("simedtdlg.lbl.ttip.DrogueLowSpeedWarning"));
+		recoveryWarningsGrid.add(label, "gapright para");
+		m = new DoubleModel(conditions, "DrogueLowSpeedWarning", UnitGroup.UNITS_VELOCITY, 0);
+		spin = new JSpinner(m.getSpinnerModel());
+		spin.setEditor(new SpinnerEditor(spin));
+		spin.setToolTipText(trans.get("simedtdlg.lbl.ttip.DrogueLowSpeedWarning"));
+		recoveryWarningsGrid.add(spin, "");
+		recoveryWarningsGrid.add(new UnitSelector(m), "wrap");
+
+		label = new JLabel(trans.get("simedtdlg.lbl.MainHighSpeedWarning"));
+		label.setToolTipText(trans.get("simedtdlg.lbl.ttip.MainHighSpeedWarning"));
+		recoveryWarningsGrid.add(label, "gapright para");
+		m = new DoubleModel(conditions, "RecoveryDrogueMainHighSpeedWarning", UnitGroup.UNITS_VELOCITY, 0);
+		spin = new JSpinner(m.getSpinnerModel());
+		spin.setEditor(new SpinnerEditor(spin));
+		spin.setToolTipText(trans.get("simedtdlg.lbl.ttip.MainHighSpeedWarning"));
+		recoveryWarningsGrid.add(spin, "");
+		recoveryWarningsGrid.add(new UnitSelector(m), "wrap");
+
+		label = new JLabel(trans.get("simedtdlg.lbl.MainLowSpeedWarning"));
+		label.setToolTipText(trans.get("simedtdlg.lbl.ttip.MainLowSpeedWarning"));
+		recoveryWarningsGrid.add(label, "gapright para");
+		m = new DoubleModel(conditions, "RecoveryDrogueMainLowSpeedWarning", UnitGroup.UNITS_VELOCITY, 0);
+		spin = new JSpinner(m.getSpinnerModel());
+		spin.setEditor(new SpinnerEditor(spin));
+		spin.setToolTipText(trans.get("simedtdlg.lbl.ttip.MainLowSpeedWarning"));
+		recoveryWarningsGrid.add(spin, "");
+		recoveryWarningsGrid.add(new UnitSelector(m), "wrap");
+
+		recoveryWarningsPanel.add(recoveryWarningsGrid, "spanx, wrap para");
+
+		sub.add(recoveryWarningsPanel, "spanx, growx, wrap para");
+
 		sub.add(resetBtn, "align left, split 2");
 		sub.add(saveBtn, "wrap");
-
-
-
+		
+		
+		
 		//// Simulation extensions
 		sub = new JPanel(new MigLayout("fill, gap 0 0"));
 		sub.setBorder(BorderFactory.createTitledBorder(trans.get("simedtdlg.border.SimExt")));
