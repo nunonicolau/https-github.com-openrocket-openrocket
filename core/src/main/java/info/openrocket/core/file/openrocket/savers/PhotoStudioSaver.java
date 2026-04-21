@@ -34,12 +34,17 @@ public class PhotoStudioSaver {
 
         elements.add("<lightAlt>" + photoSettings.get("lightAlt") + "</lightAlt>");
         elements.add("<lightAz>" + photoSettings.get("lightAz") + "</lightAz>");
+        elements.add("<lightStrength>" + photoSettings.get("lightStrength") + "</lightStrength>");
         emitColor("sunlight", elements, photoSettings.get("sunlight"));
         elements.add("<ambiance>" + photoSettings.get("ambiance") + "</ambiance>");
 
         emitColor("skyColor", elements, photoSettings.get("skyColor"));
+        elements.add("<backgroundType>" + photoSettings.get("backgroundType") + "</backgroundType>");
+        emitColor("gradientTopColor", elements, photoSettings.get("gradientTopColor"));
+        emitColor("gradientBottomColor", elements, photoSettings.get("gradientBottomColor"));
 
         elements.add("<motionBlurred>" + photoSettings.get("motionBlurred") + "</motionBlurred>");
+        elements.add("<motionBlurAmount>" + photoSettings.get("motionBlurAmount") + "</motionBlurAmount>");
         elements.add("<flame>" + photoSettings.get("flame") + "</flame>");
         emitColor("flameColor", elements, photoSettings.get("flameColor"));
         elements.add("<smoke>" + photoSettings.get("smoke") + "</smoke>");
@@ -76,6 +81,6 @@ public class PhotoStudioSaver {
             elements.add("<" + elementName + " red=\"" + color.getRed() + "\" green=\"" + color.getGreen()
                     + "\" blue=\"" + color.getBlue() + "\" alpha=\"" + color.getAlpha() + "\"/>");
         } else
-            elements.add(String.format("<%s></%s>", elementName));
+            elements.add(String.format("<%s></%s>", elementName, elementName));
     }
 }

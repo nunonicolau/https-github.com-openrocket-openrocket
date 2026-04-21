@@ -1,3 +1,5 @@
+import org.gradle.internal.os.OperatingSystem
+
 plugins {
     id 'java'
     id 'com.adarshr.test-logger' version '4.0.0'
@@ -18,7 +20,6 @@ version = buildProperties['build.version']
 repositories {
     mavenCentral()
     maven { url = "https://jitpack.io" }
-    maven { url = "https://jogamp.org/deployment/maven/" }
 }
 
 checkstyle {
@@ -32,7 +33,16 @@ configurations {
         canBeResolved = true
         visible = false
     }
+    lwjglNativeArtifacts {
+        canBeConsumed = false
+        canBeResolved = true
+        visible = false
+    }
 }
+
+def lwjglVersionValue = "3.4.1"
+def lwjgl3AwtVersionValue = "0.2.4"
+def jomlVersionValue = "1.10.8"
 
 // Some older libraries are not modularized, so we need to add module-info.java files for them.
 extraJavaModuleInfo {
@@ -41,15 +51,6 @@ extraJavaModuleInfo {
     automaticModule('slf4j-api-1.7.25.jar', 'org.slf4j.api')
     automaticModule('slf4j-api-1.7.32.jar', 'org.slf4j.api')
     automaticModule('versioncompare-1.5.0.jar', 'versioncompare')
-    module('gluegen-rt-2.6.0.jar', 'org.jogamp.gluegen.rt', '2.6.0') {
-        requires('java.desktop')
-        exportAllPackages()
-    }
-    module('jogl-all-2.6.0.jar', 'org.jogamp.jogl.all', '2.6.0') {
-        requires('java.desktop')
-        requires('org.jogamp.gluegen.rt')
-        exportAllPackages()
-    }
     module('jcommon-1.0.24.jar', 'jcommon', '1.0.24') {
         requires('java.desktop')
         exportAllPackages()
@@ -60,6 +61,64 @@ extraJavaModuleInfo {
     }
 
     automaticModule('obj-0.4.0.jar', 'de.javagl.obj')
+    automaticModule("lwjgl3-awt-${lwjgl3AwtVersionValue}.jar", 'lwjgl3.awt')
+}
+
+ext {
+    lwjglVersion = lwjglVersionValue
+    lwjgl3AwtVersion = lwjgl3AwtVersionValue
+    jomlVersion = jomlVersionValue
+
+    switch (OperatingSystem.current()) {
+        case OperatingSystem.FREE_BSD:
+            lwjglNatives = "natives-freebsd"
+            break
+        case OperatingSystem.LINUX:
+            lwjglNatives = "natives-linux"
+            def osArch = System.getProperty("os.arch")
+            if (osArch.startsWith("arm") || osArch.startsWith("aarch64")) {
+                lwjglNatives += osArch.contains("64") || osArch.startsWith("armv8") ? "-arm64" : "-arm32"
+            } else if  (osArch.startsWith("ppc")) {
+                lwjglNatives += "-ppc64le"
+            } else if  (osArch.startsWith("riscv")) {
+                lwjglNatives += "-riscv64"
+            }
+            break
+        case OperatingSystem.MAC_OS:
+            lwjglNatives = System.getProperty("os.arch").startsWith("aarch64") ? "natives-macos-arm64" : "natives-macos"
+            break
+        case OperatingSystem.WINDOWS:
+            def osArch = System.getProperty("os.arch")
+            lwjglNatives = osArch.contains("64")
+                    ? "natives-windows${osArch.startsWith("aarch64") ? "-arm64" : ""}"
+                    : "natives-windows-x86"
+            break
+    }
+}
+
+def extractLwjglNatives = tasks.register('extractLwjglNatives', Sync) {
+    into layout.buildDirectory.dir('lwjgl-natives')
+    includeEmptyDirs = false
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    from({
+        configurations.lwjglNativeArtifacts.files.collect { zipTree(it) }
+    }) {
+        include '**/*.dll', '**/*.dylib', '**/*.jnilib', '**/*.so'
+        eachFile { details ->
+            details.path = details.name
+        }
+    }
+}
+
+tasks.withType(JavaExec).configureEach {
+    dependsOn(extractLwjglNatives)
+    systemProperty 'org.lwjgl.librarypath', "${buildDir}/lwjgl-natives"
+}
+
+tasks.withType(Test).configureEach {
+    dependsOn(extractLwjglNatives)
+    systemProperty 'org.lwjgl.librarypath', "${buildDir}/lwjgl-natives"
 }
 
 dependencies {
@@ -89,8 +148,29 @@ dependencies {
     implementation 'ch.qos.logback:logback-core:1.5.20'
     implementation 'ch.qos.logback:logback-classic:1.5.20'
 
-    implementation 'org.jogamp.gluegen:gluegen-rt-main:2.6.0'
-    implementation 'org.jogamp.jogl:jogl-all-main:2.6.0'
+    implementation platform("org.lwjgl:lwjgl-bom:$lwjglVersion")
+
+    implementation "org.lwjgl:lwjgl"
+    implementation "org.lwjgl:lwjgl-glfw"
+    implementation "org.lwjgl:lwjgl-opengl"
+    implementation "org.lwjgl:lwjgl-stb"
+    implementation "org.lwjgl:lwjgl-jawt"
+
+    // Natives for the current build platform (used for local development and testing)
+    runtimeOnly "org.lwjgl:lwjgl::$lwjglNatives"
+    runtimeOnly "org.lwjgl:lwjgl-glfw::$lwjglNatives"
+    runtimeOnly "org.lwjgl:lwjgl-opengl::$lwjglNatives"
+    runtimeOnly "org.lwjgl:lwjgl-stb::$lwjglNatives"
+    lwjglNativeArtifacts platform("org.lwjgl:lwjgl-bom:$lwjglVersion")
+    lwjglNativeArtifacts "org.lwjgl:lwjgl::$lwjglNatives"
+    lwjglNativeArtifacts "org.lwjgl:lwjgl-glfw::$lwjglNatives"
+    lwjglNativeArtifacts "org.lwjgl:lwjgl-opengl::$lwjglNatives"
+    lwjglNativeArtifacts "org.lwjgl:lwjgl-stb::$lwjglNatives"
+
+    implementation("org.lwjglx:lwjgl3-awt:${lwjgl3AwtVersion}") {
+        exclude group: "org.lwjgl"
+    }
+    implementation "org.joml:joml:${jomlVersion}"
 
     testImplementation 'ch.qos.logback:logback-classic:1.5.20'
     testImplementation 'org.assertj:assertj-core:3.26.3'

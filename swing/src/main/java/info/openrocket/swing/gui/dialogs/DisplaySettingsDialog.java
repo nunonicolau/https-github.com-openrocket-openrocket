@@ -1,9 +1,12 @@
 package info.openrocket.swing.gui.dialogs;
 
-import info.openrocket.core.document.OpenRocketDocument;
 import info.openrocket.core.l10n.Translator;
 import info.openrocket.core.preferences.DocumentPreferences;
 import info.openrocket.core.startup.Application;
+import info.openrocket.swing.gui.figure3d.scene.orchestration.Scene3DOrchestrator;
+import info.openrocket.swing.gui.figure3d.scene.properties.Figure3DPreferences;
+import info.openrocket.swing.gui.figure3d.scene.properties.GraphicsQualitySettings;
+import info.openrocket.swing.gui.figure3d.scene.properties.RenderingConfiguration;
 import info.openrocket.swing.gui.scalefigure.RocketPanel;
 import info.openrocket.swing.gui.components.ColorChooserButton;
 import info.openrocket.swing.gui.theme.UITheme;
@@ -12,15 +15,18 @@ import info.openrocket.swing.gui.util.Icons;
 import info.openrocket.swing.gui.util.SwingPreferences;
 import net.miginfocom.swing.MigLayout;
 
-import info.openrocket.swing.gui.scalefigure.RocketPanel;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JComboBox;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
+import javax.swing.JTabbedPane;
 import java.awt.Color;
-import java.awt.Component;
 import java.awt.Dialog;
 import java.awt.Window;
 
@@ -34,12 +40,32 @@ public class DisplaySettingsDialog extends JDialog {
 	private static final Translator trans = Application.getTranslator();
 	private static final SwingPreferences prefs = (SwingPreferences) Application.getPreferences();
 
+	private final RocketPanel rocketPanel;
 	private final DocumentPreferences docPreferences;
+	private final Figure3DPreferences.Values originalDocument3DPreferences;
+	private final GraphicsQualitySettings.RenderQuality originalRenderQuality;
+	private final boolean originalShadowsEnabled;
+	private final boolean originalAmbientOcclusionEnabled;
+	private final boolean originalRoughnessEnabled;
+	private final boolean originalOriginAxesVisible;
+	private final boolean originalLightVisualizersVisible;
+	private final boolean originalCameraPointOfInterestVisible;
+	private final boolean originalRotateRocketOnDrag;
+	private final boolean originalCaretScaleWithView;
 	
 	private ColorChooserButton color2DButton;
 	private ColorChooserButton color3DButton;
 	private ColorChooserButton textColor2DButton;
 	private ColorChooserButton textColor3DButton;
+	private JComboBox<GraphicsQualitySettings.RenderQuality> renderQualityCombo;
+	private JCheckBox renderShadowsCheckBox;
+	private JCheckBox ambientOcclusionCheckBox;
+	private JCheckBox roughnessCheckBox;
+	private JCheckBox originAxesCheckBox;
+	private JCheckBox lightVisualizersCheckBox;
+	private JCheckBox cameraPointOfInterestCheckBox;
+	private JCheckBox rotateRocketOnDragCheckBox;
+	private JCheckBox scaleCaretsCheckBox;
 	
 	private JButton reset2DBgButton;
 	private JButton reset3DBgButton;
@@ -53,23 +79,79 @@ public class DisplaySettingsDialog extends JDialog {
 	
 	// Easter egg: track clicks when settings are already at default
 	private int defaultStateClickCount = 0;
+	private boolean updatingRenderingControls = false;
 	
-	public DisplaySettingsDialog(Window parent, OpenRocketDocument document) {
+	public DisplaySettingsDialog(Window parent, RocketPanel rocketPanel) {
 		super(parent, trans.get("RocketPanel.dlg.displaySettings.title"), Dialog.ModalityType.APPLICATION_MODAL);
 
-		this.docPreferences = document.getDocumentPreferences();
+		this.rocketPanel = rocketPanel;
+		this.docPreferences = rocketPanel.getDocument().getDocumentPreferences();
+		this.originalDocument3DPreferences = Figure3DPreferences.load(docPreferences, prefs);
 		
 		// Get current colors from document preferences (null if not explicitly set)
 		original2DBgColor = docPreferences.getColor(DocumentPreferences.PREF_2D_BACKGROUND_COLOR, null);
 		original3DBgColor = docPreferences.getColor(DocumentPreferences.PREF_3D_BACKGROUND_COLOR, null);
 		original2DTextColor = docPreferences.getColor(DocumentPreferences.PREF_2D_TEXT_COLOR, null);
 		original3DTextColor = docPreferences.getColor(DocumentPreferences.PREF_3D_TEXT_COLOR, null);
+		originalRenderQuality = getCurrentRenderQuality();
+		originalShadowsEnabled = getCurrentShadowsEnabled();
+		originalAmbientOcclusionEnabled = getCurrentAmbientOcclusionEnabled();
+		originalRoughnessEnabled = getCurrentRoughnessEnabled();
+		originalOriginAxesVisible = getCurrentOriginAxesVisible();
+		originalLightVisualizersVisible = getCurrentLightVisualizersVisible();
+		originalCameraPointOfInterestVisible = getCurrentCameraPointOfInterestVisible();
+		originalRotateRocketOnDrag = getCurrentRotateRocketOnDrag();
+		originalCaretScaleWithView = getCurrentCaretScaleWithView();
 		
 		init();
 	}
 	
 	private void init() {
-		JPanel panel = new JPanel(new MigLayout("fill, ins 15", "[][grow][]"));
+		JPanel panel = new JPanel(new MigLayout("fill, ins 15", "[grow]", "[grow][]"));
+		JTabbedPane tabbedPane = new JTabbedPane();
+		tabbedPane.addTab(trans.get("RocketPanel.dlg.displaySettings.generalTab"), createGeneralSettingsPanel());
+		tabbedPane.addTab(trans.get("RocketPanel.dlg.displaySettings.advancedTab"), createAdvancedSettingsPanel());
+		panel.add(tabbedPane, "grow, wrap");
+
+		// Buttons
+		JButton saveAsDefaultButton = new JButton(trans.get("RocketPanel.btn.saveAsDefault"));
+		saveAsDefaultButton.setToolTipText(trans.get("RocketPanel.btn.saveAsDefault.ttip"));
+		saveAsDefaultButton.addActionListener(e -> {
+			handleSaveAsDefault();
+		});
+		panel.add(saveAsDefaultButton, "split 3, right");
+		
+		JButton okButton = new JButton(trans.get("button.ok"));
+		okButton.addActionListener(e -> {
+			dispose();
+		});
+		panel.add(okButton, "gap para");
+		
+		JButton cancelButton = new JButton(trans.get("button.cancel"));
+		cancelButton.addActionListener(e -> {
+			// Revert to original colors (null means not set, will use theme/default)
+			docPreferences.putColor(DocumentPreferences.PREF_2D_BACKGROUND_COLOR, original2DBgColor);
+			docPreferences.putColor(DocumentPreferences.PREF_3D_BACKGROUND_COLOR, original3DBgColor);
+			docPreferences.putColor(DocumentPreferences.PREF_2D_TEXT_COLOR, original2DTextColor);
+			docPreferences.putColor(DocumentPreferences.PREF_3D_TEXT_COLOR, original3DTextColor);
+			revert3DRenderingSettings();
+			revertAdvancedSettings();
+			update2DView();
+			update3DView();
+			updateTextColors();
+			dispose();
+		});
+		panel.add(cancelButton, "gap para");
+		
+		add(panel);
+		pack();
+		setLocationRelativeTo(getParent());
+		
+		GUIUtil.setDisposableDialogOptions(this, okButton);
+	}
+
+	private JPanel createGeneralSettingsPanel() {
+		JPanel panel = new JPanel(new MigLayout("fill, ins 10", "[][grow][]"));
 
 		// 2D View background color
 		JLabel label2D = new JLabel(trans.get("RocketPanel.dlg.displaySettings.2DBackground"));
@@ -88,6 +170,7 @@ public class DisplaySettingsDialog extends JDialog {
 			update2DView();
 		});
 		panel.add(color2DButton, "growx");
+		setTooltip(label2D, color2DButton, "RocketPanel.dlg.displaySettings.2DBackground.ttip");
 		
 		reset2DBgButton = createResetButton(color2DButton, DocumentPreferences.PREF_2D_BACKGROUND_COLOR,
 				prefs.getDefault2DBackgroundColor(), UITheme.getColor(UITheme.Keys.BACKGROUND),
@@ -111,6 +194,7 @@ public class DisplaySettingsDialog extends JDialog {
 			updateTextColors();
 		});
 		panel.add(textColor2DButton, "growx");
+		setTooltip(label2DText, textColor2DButton, "RocketPanel.dlg.displaySettings.2DTextColor.ttip");
 
 		reset2DTextButton = createResetButton(textColor2DButton, DocumentPreferences.PREF_2D_TEXT_COLOR,
 				prefs.getDefault2DTextColor(), UITheme.getColor(UITheme.Keys.TEXT),
@@ -134,6 +218,7 @@ public class DisplaySettingsDialog extends JDialog {
 			update3DView();
 		});
 		panel.add(color3DButton, "growx");
+		setTooltip(label3D, color3DButton, "RocketPanel.dlg.displaySettings.3DBackground.ttip");
 		
 		reset3DBgButton = createResetButton(color3DButton, DocumentPreferences.PREF_3D_BACKGROUND_COLOR,
 				prefs.getDefault3DBackgroundColor(), UITheme.getColor(UITheme.Keys.BACKGROUND),
@@ -157,46 +242,15 @@ public class DisplaySettingsDialog extends JDialog {
 			updateTextColors();
 		});
 		panel.add(textColor3DButton, "growx");
+		setTooltip(label3DText, textColor3DButton, "RocketPanel.dlg.displaySettings.3DTextColor.ttip");
 		
 		reset3DTextButton = createResetButton(textColor3DButton, DocumentPreferences.PREF_3D_TEXT_COLOR,
 				prefs.getDefault3DTextColor(), UITheme.getColor(UITheme.Keys.TEXT),
 				this::updateTextColors);
-		panel.add(reset3DTextButton, "wrap para*2");
-		
-		// Buttons
-		JButton saveAsDefaultButton = new JButton(trans.get("RocketPanel.btn.saveAsDefault"));
-		saveAsDefaultButton.setToolTipText(trans.get("RocketPanel.btn.saveAsDefault.ttip"));
-		saveAsDefaultButton.addActionListener(e -> {
-			handleSaveAsDefault();
-		});
-		panel.add(saveAsDefaultButton, "span 3, split 2, right");
-		
-		JButton okButton = new JButton(trans.get("button.ok"));
-		okButton.addActionListener(e -> {
-			dispose();
-		});
-		panel.add(okButton, "gap para");
-		
-		JButton cancelButton = new JButton(trans.get("button.cancel"));
-		cancelButton.addActionListener(e -> {
-			// Revert to original colors (null means not set, will use theme/default)
-			docPreferences.putColor(DocumentPreferences.PREF_2D_BACKGROUND_COLOR, original2DBgColor);
-			docPreferences.putColor(DocumentPreferences.PREF_3D_BACKGROUND_COLOR, original3DBgColor);
-			docPreferences.putColor(DocumentPreferences.PREF_2D_TEXT_COLOR, original2DTextColor);
-			docPreferences.putColor(DocumentPreferences.PREF_3D_TEXT_COLOR, original3DTextColor);
-			update2DView();
-			update3DView();
-			updateTextColors();
-			dispose();
-		});
-		panel.add(cancelButton, "gap para");
-		
-		add(panel);
-		pack();
-		setLocationRelativeTo(getParent());
-		
-		GUIUtil.setDisposableDialogOptions(this, okButton);
-		
+		panel.add(reset3DTextButton, "wrap para");
+
+		panel.add(createRenderingSettingsPanel(), "span 3, growx, wrap para");
+
 		// Initialize reset button states (check if current colors equal factory defaults)
 		updateResetButtonState(reset2DBgButton, DocumentPreferences.PREF_2D_BACKGROUND_COLOR, 
 				color2DButton.getSelectedColor(), UITheme.getColor(UITheme.Keys.BACKGROUND));
@@ -206,6 +260,420 @@ public class DisplaySettingsDialog extends JDialog {
 				textColor2DButton.getSelectedColor(), UITheme.getColor(UITheme.Keys.TEXT));
 		updateResetButtonState(reset3DTextButton, DocumentPreferences.PREF_3D_TEXT_COLOR, 
 				textColor3DButton.getSelectedColor(), UITheme.getColor(UITheme.Keys.TEXT));
+
+		return panel;
+	}
+
+	private JPanel createRenderingSettingsPanel() {
+		JPanel panel = new JPanel(new MigLayout("fillx, ins 10", "[][grow]"));
+		panel.setBorder(javax.swing.BorderFactory.createTitledBorder(
+				trans.get("RocketPanel.dlg.displaySettings.rendering.title")));
+
+		// Level of detail
+		renderQualityCombo = new JComboBox<>(GraphicsQualitySettings.RenderQuality.values());
+		renderQualityCombo.setRenderer(new DefaultListCellRenderer() {
+			@Override
+			public java.awt.Component getListCellRendererComponent(JList<?> list, Object value, int index,
+					boolean isSelected, boolean cellHasFocus) {
+				Object labelValue = value;
+				if (value instanceof GraphicsQualitySettings.RenderQuality quality) {
+					labelValue = getRenderQualityLabel(quality);
+				}
+				return super.getListCellRendererComponent(list, labelValue, index, isSelected, cellHasFocus);
+			}
+		});
+		renderQualityCombo.setSelectedItem(originalRenderQuality);
+		renderQualityCombo.addActionListener(e -> {
+			if (updatingRenderingControls) {
+				return;
+			}
+			GraphicsQualitySettings.RenderQuality quality =
+					(GraphicsQualitySettings.RenderQuality) renderQualityCombo.getSelectedItem();
+			if (quality == null) {
+				return;
+			}
+			resetDefaultStateClickCount();
+			applyRenderingChange(config -> config.getQuality().setQuality(quality), true);
+		});
+		renderQualityCombo.setToolTipText(trans.get("RocketPanel.dlg.displaySettings.rendering.quality.ttip"));
+
+		JLabel renderQualityLabel = new JLabel(trans.get("RocketPanel.dlg.displaySettings.rendering.quality"));
+		panel.add(renderQualityLabel, "gapright unrel");
+		panel.add(renderQualityCombo, "growx, wrap");
+		renderQualityLabel.setToolTipText(trans.get("RocketPanel.dlg.displaySettings.rendering.quality.ttip"));
+
+		// Render shadows
+		renderShadowsCheckBox = new JCheckBox(trans.get("RocketPanel.dlg.displaySettings.rendering.shadows"));
+		renderShadowsCheckBox.setToolTipText(trans.get("RocketPanel.dlg.displaySettings.rendering.shadows.ttip"));
+		renderShadowsCheckBox.setSelected(originalShadowsEnabled);
+		renderShadowsCheckBox.addActionListener(e -> {
+			if (updatingRenderingControls) {
+				return;
+			}
+			resetDefaultStateClickCount();
+			applyRenderingChange(config -> config.getQuality().setShadowsEnabled(renderShadowsCheckBox.isSelected()),
+					false);
+		});
+		panel.add(renderShadowsCheckBox, "span 2, wrap");
+
+		// Ambient occlusion
+		ambientOcclusionCheckBox = new JCheckBox(
+				trans.get("RocketPanel.dlg.displaySettings.rendering.ambientOcclusion"));
+		ambientOcclusionCheckBox.setToolTipText(
+				trans.get("RocketPanel.dlg.displaySettings.rendering.ambientOcclusion.ttip"));
+		ambientOcclusionCheckBox.setSelected(originalAmbientOcclusionEnabled);
+		ambientOcclusionCheckBox.addActionListener(e -> {
+			if (updatingRenderingControls) {
+				return;
+			}
+			resetDefaultStateClickCount();
+			applyRenderingChange(
+					config -> config.getQuality().setAmbientOcclusionEnabled(ambientOcclusionCheckBox.isSelected()),
+					false);
+		});
+		panel.add(ambientOcclusionCheckBox, "span 2, wrap");
+
+		// Surface roughness
+		roughnessCheckBox = new JCheckBox(trans.get("RocketPanel.dlg.displaySettings.rendering.roughness"));
+		roughnessCheckBox.setToolTipText(trans.get("RocketPanel.dlg.displaySettings.rendering.roughness.ttip"));
+		roughnessCheckBox.setSelected(originalRoughnessEnabled);
+		roughnessCheckBox.addActionListener(e -> {
+			if (updatingRenderingControls) {
+				return;
+			}
+			resetDefaultStateClickCount();
+			applyRenderingChange(config -> config.getQuality().setRoughnessBumpEnabled(roughnessCheckBox.isSelected()),
+					false);
+		});
+		panel.add(roughnessCheckBox, "span 2, wrap");
+
+		boolean liveControlsAvailable = getScene3DOrchestrator() != null;
+		setRenderingControlsEnabled(liveControlsAvailable);
+		if (!liveControlsAvailable) {
+			JLabel hint = new JLabel(trans.get("RocketPanel.dlg.displaySettings.rendering.liveHint"));
+			panel.add(hint, "span 2, gaptop 5");
+		}
+
+		return panel;
+	}
+
+	private JPanel createAdvancedSettingsPanel() {
+		JPanel panel = new JPanel(new MigLayout("fillx, ins 10", "[grow]"));
+
+		// Show origin axes
+		originAxesCheckBox = new JCheckBox(trans.get("RocketPanel.dlg.displaySettings.advanced.originAxes"));
+		originAxesCheckBox.setToolTipText(trans.get("RocketPanel.dlg.displaySettings.advanced.originAxes.ttip"));
+		originAxesCheckBox.setSelected(originalOriginAxesVisible);
+		originAxesCheckBox.addActionListener(e -> {
+			if (updatingRenderingControls) {
+				return;
+			}
+			resetDefaultStateClickCount();
+			applyVisualEffectsChange(
+					settings -> settings.setOriginAxesVisible(originAxesCheckBox.isSelected()),
+					true,
+					false);
+		});
+		panel.add(originAxesCheckBox, "wrap");
+
+		// Show light visualizers
+		lightVisualizersCheckBox = new JCheckBox(
+				trans.get("RocketPanel.dlg.displaySettings.advanced.lightVisualizers"));
+		lightVisualizersCheckBox.setToolTipText(
+				trans.get("RocketPanel.dlg.displaySettings.advanced.lightVisualizers.ttip"));
+		lightVisualizersCheckBox.setSelected(originalLightVisualizersVisible);
+		lightVisualizersCheckBox.addActionListener(e -> {
+			if (updatingRenderingControls) {
+				return;
+			}
+			resetDefaultStateClickCount();
+			applyVisualEffectsChange(
+					settings -> settings.setLightVisualizersVisible(lightVisualizersCheckBox.isSelected()),
+					false,
+					true);
+		});
+		panel.add(lightVisualizersCheckBox, "wrap");
+
+		// Show camera point of interest
+		cameraPointOfInterestCheckBox = new JCheckBox(
+				trans.get("RocketPanel.dlg.displaySettings.advanced.cameraPointOfInterest"));
+		cameraPointOfInterestCheckBox.setToolTipText(
+				trans.get("RocketPanel.dlg.displaySettings.advanced.cameraPointOfInterest.ttip"));
+		cameraPointOfInterestCheckBox.setSelected(originalCameraPointOfInterestVisible);
+		cameraPointOfInterestCheckBox.addActionListener(e -> {
+			if (updatingRenderingControls) {
+				return;
+			}
+			resetDefaultStateClickCount();
+			applyVisualEffectsChange(
+					settings -> settings.setCameraPointOfInterestVisible(cameraPointOfInterestCheckBox.isSelected()),
+					false,
+					false);
+		});
+		panel.add(cameraPointOfInterestCheckBox, "wrap");
+
+		// Rotate rocket when dragging
+		rotateRocketOnDragCheckBox = new JCheckBox(
+				trans.get("RocketPanel.dlg.displaySettings.advanced.rotateRocketOnDrag"));
+		rotateRocketOnDragCheckBox.setToolTipText(
+				trans.get("RocketPanel.dlg.displaySettings.advanced.rotateRocketOnDrag.ttip"));
+		rotateRocketOnDragCheckBox.setSelected(originalRotateRocketOnDrag);
+		rotateRocketOnDragCheckBox.addActionListener(e -> {
+			if (updatingRenderingControls) {
+				return;
+			}
+			resetDefaultStateClickCount();
+			applyVisualEffectsChange(
+					settings -> settings.setRotateRocketOnDrag(rotateRocketOnDragCheckBox.isSelected()),
+					false,
+					false);
+		});
+		panel.add(rotateRocketOnDragCheckBox, "wrap");
+
+		// Scale carets with view
+		scaleCaretsCheckBox = new JCheckBox(
+				trans.get("RocketPanel.dlg.displaySettings.advanced.scaleCarets"));
+		scaleCaretsCheckBox.setToolTipText(
+				trans.get("RocketPanel.dlg.displaySettings.advanced.scaleCarets.ttip"));
+		scaleCaretsCheckBox.setSelected(originalCaretScaleWithView);
+		scaleCaretsCheckBox.addActionListener(e -> {
+			if (updatingRenderingControls) {
+				return;
+			}
+			resetDefaultStateClickCount();
+			applyVisualEffectsChange(
+					settings -> settings.setCaretScaleWithView(scaleCaretsCheckBox.isSelected()),
+					false,
+					false);
+		});
+		panel.add(scaleCaretsCheckBox, "wrap");
+
+		boolean liveControlsAvailable = getScene3DOrchestrator() != null;
+		setAdvancedControlsEnabled(liveControlsAvailable);
+		if (!liveControlsAvailable) {
+			JLabel hint = new JLabel(trans.get("RocketPanel.dlg.displaySettings.rendering.liveHint"));
+			panel.add(hint, "gaptop 5");
+		}
+
+		return panel;
+	}
+
+	private void setRenderingControlsEnabled(boolean enabled) {
+		renderQualityCombo.setEnabled(enabled);
+		renderShadowsCheckBox.setEnabled(enabled);
+		ambientOcclusionCheckBox.setEnabled(enabled);
+		roughnessCheckBox.setEnabled(enabled);
+	}
+
+	private void setAdvancedControlsEnabled(boolean enabled) {
+		originAxesCheckBox.setEnabled(enabled);
+		lightVisualizersCheckBox.setEnabled(enabled);
+		cameraPointOfInterestCheckBox.setEnabled(enabled);
+		rotateRocketOnDragCheckBox.setEnabled(enabled);
+		scaleCaretsCheckBox.setEnabled(enabled);
+	}
+
+	private void applyRenderingChange(java.util.function.Consumer<RenderingConfiguration> change,
+			boolean rebuildScene) {
+		Scene3DOrchestrator orchestrator = getScene3DOrchestrator();
+		if (orchestrator == null) {
+			return;
+		}
+		orchestrator.enqueueGlTask(() -> {
+			RenderingConfiguration config = orchestrator.getRenderingConfiguration();
+			change.accept(config);
+			config.notifyListeners();
+			if (rebuildScene) {
+				orchestrator.rebuildRocketScene(false);
+			}
+		});
+		saveCurrent3DSettingsToDocument();
+		rocketPanel.getFigure3d().updateFigure();
+	}
+
+	private void applyVisualEffectsChange(java.util.function.Consumer<info.openrocket.swing.gui.figure3d.scene.properties.VisualEffectsSettings> change,
+			boolean rebuildOriginAxes, boolean updateLightVisualizers) {
+		Scene3DOrchestrator orchestrator = getScene3DOrchestrator();
+		if (orchestrator == null) {
+			return;
+		}
+		orchestrator.enqueueGlTask(() -> {
+			RenderingConfiguration config = orchestrator.getRenderingConfiguration();
+			change.accept(config.getVisualEffects());
+			if (rebuildOriginAxes && orchestrator.getScene() instanceof info.openrocket.swing.gui.figure3d.scene.core.Scene scene) {
+				info.openrocket.swing.gui.figure3d.core.geometry.RocketMeshBuilder.rebuildOriginAxes(
+						scene, config, true, true);
+			}
+			if (updateLightVisualizers) {
+				orchestrator.getScene().getLightController().setVisualizersVisible(
+						config.getVisualEffects().areLightVisualizersVisible());
+			}
+			config.notifyListeners();
+		});
+		saveCurrent3DSettingsToDocument();
+		rocketPanel.getFigure3d().updateFigure();
+	}
+
+	private void revert3DRenderingSettings() {
+		updatingRenderingControls = true;
+		try {
+			renderQualityCombo.setSelectedItem(originalRenderQuality);
+			renderShadowsCheckBox.setSelected(originalShadowsEnabled);
+			ambientOcclusionCheckBox.setSelected(originalAmbientOcclusionEnabled);
+			roughnessCheckBox.setSelected(originalRoughnessEnabled);
+		} finally {
+			updatingRenderingControls = false;
+		}
+		applyRenderingChange(config -> {
+			config.getQuality().setQuality(originalRenderQuality);
+			config.getQuality().setShadowsEnabled(originalShadowsEnabled);
+			config.getQuality().setAmbientOcclusionEnabled(originalAmbientOcclusionEnabled);
+			config.getQuality().setRoughnessBumpEnabled(originalRoughnessEnabled);
+		}, true);
+		restoreDocument3DPreferences();
+	}
+
+	private void revertAdvancedSettings() {
+		updatingRenderingControls = true;
+		try {
+			originAxesCheckBox.setSelected(originalOriginAxesVisible);
+			lightVisualizersCheckBox.setSelected(originalLightVisualizersVisible);
+			cameraPointOfInterestCheckBox.setSelected(originalCameraPointOfInterestVisible);
+			rotateRocketOnDragCheckBox.setSelected(originalRotateRocketOnDrag);
+			scaleCaretsCheckBox.setSelected(originalCaretScaleWithView);
+		} finally {
+			updatingRenderingControls = false;
+		}
+		applyVisualEffectsChange(settings -> {
+			settings.setOriginAxesVisible(originalOriginAxesVisible);
+			settings.setLightVisualizersVisible(originalLightVisualizersVisible);
+			settings.setCameraPointOfInterestVisible(originalCameraPointOfInterestVisible);
+			settings.setRotateRocketOnDrag(originalRotateRocketOnDrag);
+			settings.setCaretScaleWithView(originalCaretScaleWithView);
+		}, true, true);
+		restoreDocument3DPreferences();
+	}
+
+	private Scene3DOrchestrator getScene3DOrchestrator() {
+		return rocketPanel.getFigure3d().getSceneController();
+	}
+
+	private RenderingConfiguration getCurrentRenderingConfiguration() {
+		Scene3DOrchestrator orchestrator = getScene3DOrchestrator();
+		return orchestrator != null ? orchestrator.getRenderingConfiguration() : null;
+	}
+
+	private GraphicsQualitySettings.RenderQuality getCurrentRenderQuality() {
+		RenderingConfiguration config = getCurrentRenderingConfiguration();
+		if (config != null) {
+			return config.getQuality().getQuality();
+		}
+		return Figure3DPreferences.getRenderQuality(docPreferences, prefs);
+	}
+
+	private boolean getCurrentShadowsEnabled() {
+		RenderingConfiguration config = getCurrentRenderingConfiguration();
+		if (config != null) {
+			return config.getQuality().isShadowsEnabled();
+		}
+		return Figure3DPreferences.getShadowsEnabled(docPreferences, prefs);
+	}
+
+	private boolean getCurrentAmbientOcclusionEnabled() {
+		RenderingConfiguration config = getCurrentRenderingConfiguration();
+		if (config != null) {
+			return config.getQuality().isAmbientOcclusionEnabled();
+		}
+		return Figure3DPreferences.getAmbientOcclusionEnabled(docPreferences, prefs);
+	}
+
+	private boolean getCurrentRoughnessEnabled() {
+		RenderingConfiguration config = getCurrentRenderingConfiguration();
+		if (config != null) {
+			return config.getQuality().isRoughnessBumpEnabled();
+		}
+		return Figure3DPreferences.getRoughnessBumpEnabled(docPreferences, prefs);
+	}
+
+	private boolean getCurrentOriginAxesVisible() {
+		RenderingConfiguration config = getCurrentRenderingConfiguration();
+		if (config != null) {
+			return config.getVisualEffects().isOriginAxesVisible();
+		}
+		return Figure3DPreferences.getOriginAxesVisible(docPreferences, prefs);
+	}
+
+	private boolean getCurrentLightVisualizersVisible() {
+		RenderingConfiguration config = getCurrentRenderingConfiguration();
+		if (config != null) {
+			return config.getVisualEffects().areLightVisualizersVisible();
+		}
+		return Figure3DPreferences.getLightVisualizersVisible(docPreferences, prefs);
+	}
+
+	private boolean getCurrentCameraPointOfInterestVisible() {
+		RenderingConfiguration config = getCurrentRenderingConfiguration();
+		if (config != null) {
+			return config.getVisualEffects().isCameraPointOfInterestVisible();
+		}
+		return Figure3DPreferences.getCameraPointOfInterestVisible(docPreferences, prefs);
+	}
+
+	private boolean getCurrentRotateRocketOnDrag() {
+		RenderingConfiguration config = getCurrentRenderingConfiguration();
+		if (config != null) {
+			return config.getVisualEffects().isRotateRocketOnDrag();
+		}
+		return Figure3DPreferences.getRotateRocketOnDrag(docPreferences, prefs);
+	}
+
+	private boolean getCurrentCaretScaleWithView() {
+		RenderingConfiguration config = getCurrentRenderingConfiguration();
+		if (config != null) {
+			return config.getVisualEffects().isCaretScaleWithView();
+		}
+		return Figure3DPreferences.getCaretScaleWithView(docPreferences, prefs);
+	}
+
+	private void saveCurrent3DSettingsToDocument() {
+		Figure3DPreferences.saveToDocument(docPreferences, prefs, new Figure3DPreferences.Values(
+				getSelectedRenderQuality(),
+				Figure3DPreferences.isAntiAliasingEnabled(prefs),
+				renderShadowsCheckBox.isSelected(),
+				ambientOcclusionCheckBox.isSelected(),
+				roughnessCheckBox.isSelected(),
+				originAxesCheckBox.isSelected(),
+				lightVisualizersCheckBox.isSelected(),
+				cameraPointOfInterestCheckBox.isSelected(),
+				rotateRocketOnDragCheckBox.isSelected(),
+				Figure3DPreferences.getDragRotationSensitivity(prefs),
+				scaleCaretsCheckBox.isSelected()));
+	}
+
+	private void restoreDocument3DPreferences() {
+		Figure3DPreferences.saveToDocument(docPreferences, prefs, originalDocument3DPreferences);
+	}
+
+	private String getRenderQualityLabel(GraphicsQualitySettings.RenderQuality quality) {
+		return switch (quality) {
+			case LOW -> trans.get("LevelOfDetail.LOW_QUALITY");
+			case MEDIUM -> trans.get("LevelOfDetail.NORMAL_QUALITY");
+			case HIGH -> trans.get("LevelOfDetail.HIGH_QUALITY");
+		};
+	}
+
+	private GraphicsQualitySettings.RenderQuality getSelectedRenderQuality() {
+		Object selected = renderQualityCombo.getSelectedItem();
+		if (selected instanceof GraphicsQualitySettings.RenderQuality quality) {
+			return quality;
+		}
+		return Figure3DPreferences.getDefaultRenderQuality(prefs);
+	}
+
+	private void setTooltip(JLabel label, JComponent component, String key) {
+		String tooltip = trans.get(key);
+		label.setToolTipText(tooltip);
+		component.setToolTipText(tooltip);
 	}
 	
 	/**
@@ -310,6 +778,7 @@ public class DisplaySettingsDialog extends JDialog {
 	 * Check if all current settings are already at their default values.
 	 */
 	private boolean areSettingsAtDefault() {
+		Figure3DPreferences.Values defaults = Figure3DPreferences.load(prefs);
 		Color themeBg = UITheme.getColor(UITheme.Keys.BACKGROUND);
 		Color themeText = UITheme.getColor(UITheme.Keys.TEXT);
 		
@@ -322,11 +791,19 @@ public class DisplaySettingsDialog extends JDialog {
 		Color default3DBg = getEffectiveColor(null, prefs.getDefault3DBackgroundColor(), themeBg);
 		Color default2DText = getEffectiveColor(null, prefs.getDefault2DTextColor(), themeText);
 		Color default3DText = getEffectiveColor(null, prefs.getDefault3DTextColor(), themeText);
-		
 		return current2DBg.equals(default2DBg) &&
 			   current3DBg.equals(default3DBg) &&
 			   current2DText.equals(default2DText) &&
-			   current3DText.equals(default3DText);
+			   current3DText.equals(default3DText) &&
+			   getSelectedRenderQuality() == defaults.renderQuality() &&
+			   renderShadowsCheckBox.isSelected() == defaults.shadowsEnabled() &&
+			   ambientOcclusionCheckBox.isSelected() == defaults.ambientOcclusionEnabled() &&
+			   roughnessCheckBox.isSelected() == defaults.roughnessBumpEnabled() &&
+			   originAxesCheckBox.isSelected() == defaults.originAxesVisible() &&
+			   lightVisualizersCheckBox.isSelected() == defaults.lightVisualizersVisible() &&
+			   cameraPointOfInterestCheckBox.isSelected() == defaults.cameraPointOfInterestVisible() &&
+			   rotateRocketOnDragCheckBox.isSelected() == defaults.rotateRocketOnDrag() &&
+			   scaleCaretsCheckBox.isSelected() == defaults.caretScaleWithView();
 	}
 	
 	/**
@@ -355,6 +832,18 @@ public class DisplaySettingsDialog extends JDialog {
 				UITheme.getColor(UITheme.Keys.TEXT), prefs::setDefault2DTextColor);
 		saveDefaultIfDifferent(current3DText, 
 				UITheme.getColor(UITheme.Keys.TEXT), prefs::setDefault3DTextColor);
+		Figure3DPreferences.save(prefs, new Figure3DPreferences.Values(
+				getSelectedRenderQuality(),
+				Figure3DPreferences.isAntiAliasingEnabled(prefs),
+				renderShadowsCheckBox.isSelected(),
+				ambientOcclusionCheckBox.isSelected(),
+				roughnessCheckBox.isSelected(),
+				originAxesCheckBox.isSelected(),
+				lightVisualizersCheckBox.isSelected(),
+				cameraPointOfInterestCheckBox.isSelected(),
+				rotateRocketOnDragCheckBox.isSelected(),
+				Figure3DPreferences.getDragRotationSensitivity(prefs),
+				scaleCaretsCheckBox.isSelected()));
 	}
 	
 	/**
@@ -370,39 +859,21 @@ public class DisplaySettingsDialog extends JDialog {
 	}
 	
 	private void update2DView() {
-		Window window = SwingUtilities.getWindowAncestor(this);
-		if (window != null) {
-			RocketPanel panel = findRocketPanel(window);
-			if (panel != null) {
-				panel.updateBackgroundColors();
-				panel.updateTextColors();
-				panel.getFigure().repaint();
-			}
-		}
+		rocketPanel.updateBackgroundColors();
+		rocketPanel.updateTextColors();
+		rocketPanel.getFigure().repaint();
 	}
 	
 	private void update3DView() {
-		Window window = SwingUtilities.getWindowAncestor(this);
-		if (window != null) {
-			RocketPanel panel = findRocketPanel(window);
-			if (panel != null) {
-				panel.updateBackgroundColors();
-				panel.updateTextColors();
-				panel.getFigure3d().repaint();
-			}
-		}
+		rocketPanel.updateBackgroundColors();
+		rocketPanel.updateTextColors();
+		rocketPanel.getFigure3d().repaint();
 	}
 	
 	private void updateTextColors() {
-		Window window = SwingUtilities.getWindowAncestor(this);
-		if (window != null) {
-			RocketPanel panel = findRocketPanel(window);
-			if (panel != null) {
-				panel.updateTextColors();
-				panel.getFigure().repaint();
-				panel.getFigure3d().repaint();
-			}
-		}
+		rocketPanel.updateTextColors();
+		rocketPanel.getFigure().repaint();
+		rocketPanel.getFigure3d().repaint();
 	}
 	
 	/**
@@ -410,78 +881,54 @@ public class DisplaySettingsDialog extends JDialog {
 	 * Used when reset button is pressed to ensure we use theme default, not application default.
 	 */
 	private void forceUpdateView(String prefKey, Color themeDefault, Runnable updateAction) {
-		Window window = SwingUtilities.getWindowAncestor(this);
-		if (window != null) {
-			RocketPanel panel = findRocketPanel(window);
-			if (panel != null) {
-				// Force set to null (factory default) instead of using updateBackgroundColors()
-				// which would check SwingPreferences default
-				if (prefKey.equals(DocumentPreferences.PREF_2D_BACKGROUND_COLOR)) {
-					panel.getFigure().setCustomBackgroundColor(null); // null = factory default
-					panel.updateTextColors();
-					panel.getFigure().repaint();
-				} else if (prefKey.equals(DocumentPreferences.PREF_3D_BACKGROUND_COLOR)) {
-					panel.getFigure3d().setCustomBackgroundColor(null); // null = factory default
-					panel.updateTextColors();
-					panel.getFigure3d().repaint();
-				} else if (prefKey.equals(DocumentPreferences.PREF_2D_TEXT_COLOR) || 
-						   prefKey.equals(DocumentPreferences.PREF_3D_TEXT_COLOR)) {
-					// Force factory default by directly setting null for the reset view
-					// Get current effective colors for the other view to preserve it
-					DocumentPreferences docPrefs = panel.getDocument().getDocumentPreferences();
-					SwingPreferences swingPrefs = (SwingPreferences) Application.getPreferences();
-					
-					Color textColor2D, textColor3D;
-					
-					if (prefKey.equals(DocumentPreferences.PREF_2D_TEXT_COLOR)) {
-						// Resetting 2D text color - get current 3D color to preserve it
-						Color doc3DTextColor = docPrefs.getColor(DocumentPreferences.PREF_3D_TEXT_COLOR, null);
-						Color default3DTextColor = swingPrefs.getDefault3DTextColor();
-						textColor3D = doc3DTextColor != null ? doc3DTextColor : 
-							(default3DTextColor != null ? default3DTextColor : null);
-						textColor2D = null; // Force factory default for 2D
-					} else {
-						// Resetting 3D text color - get current 2D color to preserve it
-						Color doc2DTextColor = docPrefs.getColor(DocumentPreferences.PREF_2D_TEXT_COLOR, null);
-						Color default2DTextColor = swingPrefs.getDefault2DTextColor();
-						textColor2D = doc2DTextColor != null ? doc2DTextColor : 
-							(default2DTextColor != null ? default2DTextColor : null);
-						textColor3D = null; // Force factory default for 3D
-					}
-					
-					// Preserve the current view state before setting colors
-					boolean currentIs3DView = panel.getExtraText().is3DView();
-					
-					// Set the colors directly (bypassing updateTextColors priority logic)
-					panel.getExtraText().setCustomTextColors(textColor2D, textColor3D);
-					// Restore view state (updateTextColors would do this, but we skip it to avoid overwriting colors)
-					panel.getExtraText().set3DView(currentIs3DView);
-					panel.getFigure().repaint();
-					panel.getFigure3d().repaint();
-				} else {
-					// Fallback to normal update
-					updateAction.run();
-				}
+		// Force set to null (factory default) instead of using updateBackgroundColors()
+		// which would check SwingPreferences default
+		if (prefKey.equals(DocumentPreferences.PREF_2D_BACKGROUND_COLOR)) {
+			rocketPanel.getFigure().setCustomBackgroundColor(null); // null = factory default
+			rocketPanel.updateTextColors();
+			rocketPanel.getFigure().repaint();
+		} else if (prefKey.equals(DocumentPreferences.PREF_3D_BACKGROUND_COLOR)) {
+			rocketPanel.getFigure3d().setCustomBackgroundColor(null); // null = factory default
+			rocketPanel.updateTextColors();
+			rocketPanel.getFigure3d().repaint();
+		} else if (prefKey.equals(DocumentPreferences.PREF_2D_TEXT_COLOR) ||
+				prefKey.equals(DocumentPreferences.PREF_3D_TEXT_COLOR)) {
+			// Force factory default by directly setting null for the reset view
+			// Get current effective colors for the other view to preserve it
+			DocumentPreferences docPrefs = rocketPanel.getDocument().getDocumentPreferences();
+			SwingPreferences swingPrefs = (SwingPreferences) Application.getPreferences();
+
+			Color textColor2D;
+			Color textColor3D;
+
+			if (prefKey.equals(DocumentPreferences.PREF_2D_TEXT_COLOR)) {
+				// Resetting 2D text color - get current 3D color to preserve it
+				Color doc3DTextColor = docPrefs.getColor(DocumentPreferences.PREF_3D_TEXT_COLOR, null);
+				Color default3DTextColor = swingPrefs.getDefault3DTextColor();
+				textColor3D = doc3DTextColor != null ? doc3DTextColor :
+						(default3DTextColor != null ? default3DTextColor : null);
+				textColor2D = null; // Force factory default for 2D
+			} else {
+				// Resetting 3D text color - get current 2D color to preserve it
+				Color doc2DTextColor = docPrefs.getColor(DocumentPreferences.PREF_2D_TEXT_COLOR, null);
+				Color default2DTextColor = swingPrefs.getDefault2DTextColor();
+				textColor2D = doc2DTextColor != null ? doc2DTextColor :
+						(default2DTextColor != null ? default2DTextColor : null);
+				textColor3D = null; // Force factory default for 3D
 			}
+
+			// Preserve the current view state before setting colors
+			boolean currentIs3DView = rocketPanel.getExtraText().is3DView();
+
+			// Set the colors directly (bypassing updateTextColors priority logic)
+			rocketPanel.getExtraText().setCustomTextColors(textColor2D, textColor3D);
+			// Restore view state (updateTextColors would do this, but we skip it to avoid overwriting colors)
+			rocketPanel.getExtraText().set3DView(currentIs3DView);
+			rocketPanel.getFigure().repaint();
+			rocketPanel.getFigure3d().repaint();
+		} else {
+			// Fallback to normal update
+			updateAction.run();
 		}
-	}
-	
-	/**
-	 * Find RocketPanel in the component hierarchy.
-	 */
-	private RocketPanel findRocketPanel(Component component) {
-		if (component instanceof RocketPanel) {
-			return (RocketPanel) component;
-		}
-		if (component instanceof java.awt.Container) {
-			java.awt.Container container = (java.awt.Container) component;
-			for (Component child : container.getComponents()) {
-				RocketPanel panel = findRocketPanel(child);
-				if (panel != null) {
-					return panel;
-				}
-			}
-		}
-		return null;
 	}
 }

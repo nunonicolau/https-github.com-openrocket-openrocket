@@ -28,6 +28,7 @@ public class PhotoStudioGetter {
     private PhotoSettings p = null;
     private Map<String, String> parameters = null;
     private static final Logger log = LoggerFactory.getLogger(OpenRocketHandler.class);
+    private boolean backgroundTypeExplicitlySet = false;
 
     public PhotoStudioGetter(Map<String, String> par) {
         this.parameters = par;
@@ -39,6 +40,13 @@ public class PhotoStudioGetter {
             for (Map.Entry<String, String> entry : parameters.entrySet()) {
                 processElement(entry.getKey(), entry.getValue());
             }
+        }
+        // Backward compat: files saved before backgroundType was introduced have only <sky>.
+        // Infer the background type from whether a sky texture was present.
+        if (!backgroundTypeExplicitlySet) {
+            p.setBackgroundType(p.getSky() != null
+                    ? PhotoSettings.BackgroundType.TEXTURE
+                    : PhotoSettings.BackgroundType.SOLID_COLOR);
         }
         return p;
     }
@@ -101,6 +109,10 @@ public class PhotoStudioGetter {
             p.setSunlight(sunlight);
             return;
         }
+        if ("lightStrength".equals(element)) {
+            p.setLightStrength(Double.parseDouble(content));
+            return;
+        }
         if ("ambiance".equals(element)) {
             double ambiance = Double.parseDouble(content);
             p.setAmbiance(ambiance);
@@ -112,10 +124,33 @@ public class PhotoStudioGetter {
             p.setSkyColor(skyColor);
             return;
         }
+        if ("backgroundType".equals(element)) {
+            try {
+                p.setBackgroundType(PhotoSettings.BackgroundType.valueOf(content));
+                backgroundTypeExplicitlySet = true;
+            } catch (IllegalArgumentException e) {
+                log.warn("Unknown backgroundType '{}', using default.", content);
+            }
+            return;
+        }
+        if ("gradientTopColor".equals(element)) {
+            ORColor color = getColor(content);
+            if (color != null) p.setGradientTopColor(color);
+            return;
+        }
+        if ("gradientBottomColor".equals(element)) {
+            ORColor color = getColor(content);
+            if (color != null) p.setGradientBottomColor(color);
+            return;
+        }
 
         if ("motionBlurred".equals(element)) {
             boolean motionBlurred = Boolean.parseBoolean(content);
             p.setMotionBlurred(motionBlurred);
+            return;
+        }
+        if ("motionBlurAmount".equals(element)) {
+            p.setMotionBlurAmount(Double.parseDouble(content));
             return;
         }
         if ("flame".equals(element)) {
@@ -170,27 +205,24 @@ public class PhotoStudioGetter {
                 p.setSky(null);
                 return;
             }
-            Sky s = null;
-            try {
-                Class<?> cl = Class.forName(content);
-                if (Mountains.class.isAssignableFrom(cl))
-                    s = Mountains.instance;
-                else if (Lake.class.isAssignableFrom(cl))
-                    s = Lake.instance;
-                else if (Meadow.class.isAssignableFrom(cl))
-                    s = Meadow.instance;
-                else if (Miramar.class.isAssignableFrom(cl))
-                    s = Miramar.instance;
-                else if (Orbit.class.isAssignableFrom(cl))
-                    s = Orbit.instance;
-                else if (Storm.class.isAssignableFrom(cl))
-                    s = Storm.instance;
-            }
-            catch (ClassNotFoundException e) {
-                log.info("Could not load sky class '" + content + "'.");
-            }
-            p.setSky(s);
+            p.setSky(resolveSky(content));
         }
+    }
+
+    private Sky resolveSky(String content) {
+        String simpleName = content.substring(content.lastIndexOf('.') + 1);
+        return switch (simpleName) {
+            case "Mountains" -> Mountains.instance;
+            case "Lake" -> Lake.instance;
+            case "Meadow" -> Meadow.instance;
+            case "Miramar" -> Miramar.instance;
+            case "Orbit" -> Orbit.instance;
+            case "Storm" -> Storm.instance;
+            default -> {
+                log.info("Could not load sky class '{}'.", content);
+                yield null;
+            }
+        };
     }
 
     private ORColor getColor(String content) {

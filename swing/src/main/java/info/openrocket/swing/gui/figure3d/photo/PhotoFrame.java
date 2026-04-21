@@ -1,8 +1,10 @@
 package info.openrocket.swing.gui.figure3d.photo;
 
+import java.awt.Dialog;
 import java.awt.Dimension;
 import java.awt.Toolkit;
 import java.awt.Window;
+import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
 import java.awt.datatransfer.UnsupportedFlavorException;
@@ -15,7 +17,9 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.util.EventObject;
+import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.imageio.ImageIO;
 import javax.swing.AbstractAction;
@@ -30,6 +34,7 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.filechooser.FileFilter;
 
+import info.openrocket.core.arch.SystemInfo;
 import info.openrocket.core.database.Databases;
 import info.openrocket.core.document.OpenRocketDocument;
 import info.openrocket.core.file.GeneralRocketLoader;
@@ -61,14 +66,18 @@ import com.google.inject.Module;
 @SuppressWarnings("serial")
 public class PhotoFrame extends JFrame {
 	private static final Logger log = LoggerFactory.getLogger(PhotoFrame.class);
+	private static final Map<Window, PhotoFrame> activeFramesByOwner = new IdentityHashMap<>();
 	private final int SHORTCUT_KEY = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
 	private final Translator trans = Application.getTranslator();
 
 	private final PhotoPanel photoPanel;
 	private final JDialog settings;
+	private final AtomicBoolean resourcesReleased = new AtomicBoolean(false);
+	private final Window ownerWindow;
+	private volatile OpenRocketDocument currentDocument;
 
 	public PhotoFrame(OpenRocketDocument document, Window parent) {
-		this(false, document);
+		this(false, document, parent);
 		setTitle(trans.get("PhotoFrame.title") + " - " + document.getRocket().getName());
 
 		// Close this window when the parent is closed
@@ -81,6 +90,12 @@ public class PhotoFrame extends JFrame {
 	}
 
 	public PhotoFrame(boolean app, OpenRocketDocument document) {
+		this(app, document, null);
+	}
+
+	private PhotoFrame(boolean app, OpenRocketDocument document, Window ownerWindow) {
+		this.ownerWindow = ownerWindow;
+		this.currentDocument = document;
 		PhotoSettings p = new PhotoStudioGetter(document.getPhotoSettings()).getPhotoSettings();
 
 		// Send the new PhotoSetting to the core module
@@ -88,14 +103,16 @@ public class PhotoFrame extends JFrame {
 			@Override
 			public void stateChanged(EventObject e) {
 				Map<String, String> par = PhotoStudioSetter.getPhotoSettings(p);
-				document.setPhotoSettings(par);
+				OpenRocketDocument doc = currentDocument;
+				if (doc != null) {
+					doc.setPhotoSettings(par);
+				}
 			}
 		});
 
 		this.setMinimumSize(new Dimension(160, 150));
 		this.setSize(1024, 768);
 		photoPanel = new PhotoPanel(document, p);
-		photoPanel.setDoc(document);
 		setJMenuBar(getMenu(app));
 		setContentPane(photoPanel);
 
@@ -104,8 +121,21 @@ public class PhotoFrame extends JFrame {
 		
 		addWindowListener(new WindowAdapter() {
 			@Override
+			public void windowOpened(WindowEvent e) {
+				attachCurrentDocumentIfReady();
+				SwingUtilities.invokeLater(PhotoFrame.this::showSettingsDialog);
+			}
+
+			@Override
 			public void windowClosing(WindowEvent e) {
-				closeAction();
+				releaseResources();
+			}
+
+			@Override
+			public void windowClosed(WindowEvent e) {
+				if (ownerWindow != null && activeFramesByOwner.get(ownerWindow) == PhotoFrame.this) {
+					activeFramesByOwner.remove(ownerWindow);
+				}
 			}
 		});
 
@@ -115,17 +145,33 @@ public class PhotoFrame extends JFrame {
 		GUIUtil.rememberWindowPosition(this);
 		GUIUtil.setWindowIcons(this);
 
-		settings = new JDialog(this, trans.get("PhotoSettingsConfig.title")) {
-			{
-				setContentPane(new PhotoSettingsConfig(p, document));
-				setPreferredSize(new Dimension(600, 500));
-				pack();
-				this.setLocationByPlatform(true);
-				GUIUtil.rememberWindowSize(this);
-				GUIUtil.rememberWindowPosition(this);
-				setVisible(true);
-			}
-		};
+		settings = new JDialog(this, trans.get("PhotoSettingsConfig.title"), Dialog.ModalityType.MODELESS);
+		settings.setContentPane(new PhotoSettingsConfig(p, document));
+		settings.setPreferredSize(new Dimension(600, 500));
+		settings.setDefaultCloseOperation(JDialog.HIDE_ON_CLOSE);
+		settings.setAlwaysOnTop(false);
+		settings.setType(Window.Type.NORMAL);
+		GUIUtil.setWindowIcons(settings);
+		settings.pack();
+		settings.setLocationByPlatform(true);
+		GUIUtil.rememberWindowSize(settings);
+		GUIUtil.rememberWindowPosition(settings);
+	}
+
+	public static void openForDocument(OpenRocketDocument document, Window parent) {
+		PhotoFrame existingFrame = activeFramesByOwner.get(parent);
+		if (existingFrame != null && existingFrame.isDisplayable()) {
+			existingFrame.setVisible(true);
+			existingFrame.toFront();
+			existingFrame.requestFocus();
+			return;
+		}
+
+		PhotoFrame frame = new PhotoFrame(document, parent);
+		activeFramesByOwner.put(parent, frame);
+		frame.setVisible(true);
+		frame.toFront();
+		frame.requestFocus();
 	}
 
 	private JMenuBar getMenu(final boolean showOpen) {
@@ -164,14 +210,15 @@ public class PhotoFrame extends JFrame {
 
 					chooser.setCurrentDirectory(Application.getPreferences().getDefaultDirectory());
 					int option = chooser.showOpenDialog(PhotoFrame.this);
-					if (option == JFileChooser.APPROVE_OPTION) {
-						File file = chooser.getSelectedFile();
-						log.debug("Opening File " + file.getAbsolutePath());
-						Application.getPreferences().setDefaultDirectory(chooser
-								.getCurrentDirectory());
-						GeneralRocketLoader grl = new GeneralRocketLoader(file);
-						try {
-							OpenRocketDocument doc = grl.load();
+						if (option == JFileChooser.APPROVE_OPTION) {
+							File file = chooser.getSelectedFile();
+							log.debug("Opening File " + file.getAbsolutePath());
+							Application.getPreferences().setDefaultDirectory(chooser
+									.getCurrentDirectory());
+							GeneralRocketLoader grl = new GeneralRocketLoader(file);
+							try {
+								OpenRocketDocument doc = grl.load();
+								currentDocument = doc;
 							photoPanel.setDoc(doc);
 						} catch (RocketLoadException e1) {
 							e1.printStackTrace();
@@ -255,36 +302,7 @@ public class PhotoFrame extends JFrame {
 				photoPanel.addImageCallback(new PhotoPanel.ImageCallback() {
 					@Override
 					public void performAction(final BufferedImage image) {
-						Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new Transferable() {
-							@Override
-							public Object getTransferData(DataFlavor flavor) throws UnsupportedFlavorException,
-									IOException {
-								if (flavor.equals(DataFlavor.imageFlavor) && image != null) {
-									return image;
-								} else {
-									throw new UnsupportedFlavorException(flavor);
-								}
-							}
-
-							@Override
-							public DataFlavor[] getTransferDataFlavors() {
-								DataFlavor[] flavors = new DataFlavor[1];
-								flavors[0] = DataFlavor.imageFlavor;
-								return flavors;
-							}
-
-							@Override
-							public boolean isDataFlavorSupported(DataFlavor flavor) {
-								DataFlavor[] flavors = getTransferDataFlavors();
-								for (DataFlavor dataFlavor : flavors) {
-									if (flavor.equals(dataFlavor)) {
-										return true;
-									}
-								}
-
-								return false;
-							}
-						}, null);
+						copyImageToClipboard(image);
 					}
 				});
 			}
@@ -298,7 +316,7 @@ public class PhotoFrame extends JFrame {
 		menu.add(new JMenuItem(new AbstractAction(trans.get("PhotoSettingsConfig.title")) {
 			@Override
 			public void actionPerformed(ActionEvent e) {
-				settings.setVisible(true);
+				showSettingsDialog();
 			}
 		}));
 
@@ -345,9 +363,112 @@ public class PhotoFrame extends JFrame {
 
 	}
 
-	private boolean closeAction() {
+	private void releaseResources() {
+		if (!resourcesReleased.compareAndSet(false, true)) {
+			return;
+		}
+		currentDocument = null;
 		photoPanel.clearDoc();
-		return true;
+		settings.dispose();
+	}
+
+	@Override
+	public void setVisible(boolean visible) {
+		super.setVisible(visible);
+		if (visible) {
+			SwingUtilities.invokeLater(this::attachCurrentDocumentIfReady);
+		}
+	}
+
+	private void attachCurrentDocumentIfReady() {
+		if (resourcesReleased.get() || !isShowing()) {
+			return;
+		}
+		OpenRocketDocument doc = currentDocument;
+		if (doc == null) {
+			return;
+		}
+		photoPanel.setDoc(doc);
+	}
+
+	private void showSettingsDialog() {
+		if (resourcesReleased.get()) {
+			return;
+		}
+		if (!settings.isVisible()) {
+			settings.setVisible(true);
+		}
+		settings.requestFocus();
+	}
+
+	private void copyImageToClipboard(BufferedImage image) {
+		if (image == null) {
+			return;
+		}
+
+		if (SystemInfo.getPlatform() == SystemInfo.Platform.MAC_OS) {
+			copyImageToClipboardMacOS(image);
+			return;
+		}
+
+		Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+		clipboard.setContents(new TransferableImage(image), null);
+	}
+
+	private void copyImageToClipboardMacOS(BufferedImage image) {
+		try {
+			File tempFile = File.createTempFile("photostudio_clipboard_", ".png");
+			ImageIO.write(image, "png", tempFile);
+
+			String script = String.format(
+					"set the clipboard to (read (POSIX file \"%s\") as «class PNGf»)",
+					tempFile.getAbsolutePath()
+			);
+
+			Process process = new ProcessBuilder("osascript", "-e", script).start();
+			int exitCode = process.waitFor();
+			if (exitCode != 0) {
+				log.warn("Failed to copy Photo Studio image to clipboard via osascript, exitCode={}", exitCode);
+			}
+			tempFile.deleteOnExit();
+		} catch (IOException e) {
+			log.error("Failed to copy Photo Studio image to clipboard", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			log.error("Interrupted while copying Photo Studio image to clipboard", e);
+		}
+	}
+
+	private static final class TransferableImage implements Transferable {
+		private final BufferedImage image;
+
+		private TransferableImage(BufferedImage image) {
+			this.image = image;
+		}
+
+		@Override
+		public DataFlavor[] getTransferDataFlavors() {
+			return new DataFlavor[] { DataFlavor.imageFlavor };
+		}
+
+		@Override
+		public boolean isDataFlavorSupported(DataFlavor flavor) {
+			return DataFlavor.imageFlavor.equals(flavor);
+		}
+
+		@Override
+		public Object getTransferData(DataFlavor flavor) throws UnsupportedFlavorException {
+			if (!isDataFlavorSupported(flavor)) {
+				throw new UnsupportedFlavorException(flavor);
+			}
+			return image;
+		}
+	}
+
+	@Override
+	public void dispose() {
+		releaseResources();
+		super.dispose();
 	}
 	
 	public static void main(String args[]) throws Exception {
@@ -388,8 +509,6 @@ public class PhotoFrame extends JFrame {
 		pa.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 		pa.setTitle("OpenRocket - Photo Studio Alpha");
 		pa.setVisible(true);
-
-		pa.photoPanel.setDoc(doc);
 	}
 
 }

@@ -1,40 +1,37 @@
 package info.openrocket.swing.gui.figure3d.photo;
 
+import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
-import java.lang.reflect.Method;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.EventObject;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
+import javax.swing.BoundedRangeModel;
 import javax.swing.DefaultComboBoxModel;
-import javax.swing.JButton;
 import javax.swing.JCheckBox;
-import javax.swing.JColorChooser;
 import javax.swing.JComboBox;
-import javax.swing.JDialog;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JSeparator;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingConstants;
-import javax.swing.colorchooser.ColorSelectionModel;
-import javax.swing.event.ChangeEvent;
-import javax.swing.event.ChangeListener;
 
-import com.jogamp.opengl.GL2;
 import net.miginfocom.swing.MigLayout;
 import info.openrocket.core.document.OpenRocketDocument;
 import info.openrocket.swing.gui.adaptors.BooleanModel;
 import info.openrocket.swing.gui.adaptors.DoubleModel;
 import info.openrocket.swing.gui.components.BasicSlider;
-import info.openrocket.swing.gui.components.ColorIcon;
+import info.openrocket.swing.gui.components.ColorChooserButton;
 import info.openrocket.swing.gui.components.EditableSpinner;
 import info.openrocket.swing.gui.components.StyledLabel;
 import info.openrocket.swing.gui.components.StyledLabel.Style;
 import info.openrocket.swing.gui.components.UnitSelector;
-import info.openrocket.swing.gui.figure3d.TextureCache;
 import info.openrocket.swing.gui.figure3d.photo.sky.Sky;
 import info.openrocket.swing.gui.figure3d.photo.sky.Sky.Credit;
 import info.openrocket.swing.gui.figure3d.photo.sky.builtin.Lake;
@@ -43,6 +40,7 @@ import info.openrocket.swing.gui.figure3d.photo.sky.builtin.Miramar;
 import info.openrocket.swing.gui.figure3d.photo.sky.builtin.Mountains;
 import info.openrocket.swing.gui.figure3d.photo.sky.builtin.Orbit;
 import info.openrocket.swing.gui.figure3d.photo.sky.builtin.Storm;
+import info.openrocket.swing.gui.util.GUIUtil;
 import info.openrocket.swing.gui.util.ColorConversion;
 import info.openrocket.core.l10n.Translator;
 import info.openrocket.core.startup.Application;
@@ -54,94 +52,27 @@ import info.openrocket.core.util.StateChangeListener;
 public class PhotoSettingsConfig extends JTabbedPane {
 	private final Translator trans = Application.getTranslator();
 
-	private static final JColorChooser colorChooser = new JColorChooser();
-
-	private class ColorActionListener implements ActionListener {
-		private final String valueName;
-		private final Object o;
-
-		ColorActionListener(final Object o, final String valueName) {
-			this.valueName = valueName;
-			this.o = o;
-		}
-
-		/**
-		 Changes the color of the selected component to <color>
-		 @param color: color to change the component to
-		 */
-		private void changeComponentColor(Color color) {
-			try {
-				final Method setMethod = o.getClass().getMethod("set" + valueName, ORColor.class);
-				if (color == null)
-					return;
-				try {
-					setMethod.invoke(o, ColorConversion.fromAwtColor(color));
-				} catch (Throwable e1) {
-					Application.getExceptionHandler().handleErrorCondition(e1);
-				}
-			} catch (Throwable e1) {
-				Application.getExceptionHandler().handleErrorCondition(e1);
-			}
-
-		}
-
-
-		@Override
-		public void actionPerformed(ActionEvent colorClickEvent) {
-			try {
-				final Method getMethod = o.getClass().getMethod("get" + valueName);
-				ORColor c = (ORColor) getMethod.invoke(o);
-				Color awtColor = ColorConversion.toAwtColor(c);
-				colorChooser.setColor(awtColor);
-
-				// Bind a change of color selection to a change in the components color
-				ColorSelectionModel model = colorChooser.getSelectionModel();
-				ChangeListener changeListener = new ChangeListener() {
-					public void stateChanged(ChangeEvent changeEvent) {
-						Color selected = colorChooser.getColor();
-						changeComponentColor(selected);
-					}
-				};
-				model.addChangeListener(changeListener);
-
-				JDialog d = JColorChooser.createDialog(PhotoSettingsConfig.this,
-						trans.get("PhotoSettingsConfig.colorChooser.title"), true, colorChooser, new ActionListener() {
-							@Override
-							public void actionPerformed(ActionEvent okEvent) {
-								changeComponentColor(colorChooser.getColor());
-								// Unbind listener to avoid the current component's appearance to change with other components
-								model.removeChangeListener(changeListener);
-							}
-						}, new ActionListener() {
-							@Override
-							public void actionPerformed(ActionEvent e) {
-								changeComponentColor(awtColor);
-								// Unbind listener to avoid the current component's appearance to change with other components
-								model.removeChangeListener(changeListener);
-							}
-						});
-				d.setVisible(true);
-			} catch (Throwable e1) {
-				Application.getExceptionHandler().handleErrorCondition(e1);
-			}
-		}
-	}
-
 	public PhotoSettingsConfig(PhotoSettings p, OpenRocketDocument document) {
 		super();
 
 		setPreferredSize(new Dimension(240, 320));
 
-		final JButton sunLightColorButton = new JButton();
+		final ColorChooserButton sunLightColorButton = createColorButton(p::getSunlight, p::setSunlight);
 		sunLightColorButton.setMaximumSize(new Dimension(35, 25));
 
-		final JButton skyColorButton = new JButton();
+		final ColorChooserButton skyColorButton = createColorButton(p::getSkyColor, p::setSkyColor);
 		skyColorButton.setMaximumSize(new Dimension(35, 25));
 
-		final JButton smokeColorButton = new JButton();
+		final ColorChooserButton gradTopColorButton = createColorButton(p::getGradientTopColor, p::setGradientTopColor);
+		gradTopColorButton.setMaximumSize(new Dimension(35, 25));
+
+		final ColorChooserButton gradBottomColorButton = createColorButton(p::getGradientBottomColor, p::setGradientBottomColor);
+		gradBottomColorButton.setMaximumSize(new Dimension(35, 25));
+
+		final ColorChooserButton smokeColorButton = createColorButton(p::getSmokeColor, p::setSmokeColor);
 		smokeColorButton.setMaximumSize(new Dimension(35, 25));
 
-		final JButton flameColorButton = new JButton();
+		final ColorChooserButton flameColorButton = createColorButton(p::getFlameColor, p::setFlameColor);
 		flameColorButton.setMaximumSize(new Dimension(35, 25));
 
 		p.addChangeListener(new StateChangeListener() {
@@ -151,18 +82,16 @@ public class PhotoSettingsConfig extends JTabbedPane {
 
 			@Override
 			public void stateChanged(EventObject e) {
-				sunLightColorButton.setIcon(new ColorIcon(p.getSunlight()));
-				skyColorButton.setIcon(new ColorIcon(p.getSkyColor()));
-				smokeColorButton.setIcon(new ColorIcon(p.getSmokeColor()));
-				flameColorButton.setIcon(new ColorIcon(p.getFlameColor()));
+				sunLightColorButton.setSelectedColor(ColorConversion.toAwtColor(p.getSunlight()));
+				skyColorButton.setSelectedColor(ColorConversion.toAwtColor(p.getSkyColor()));
+				gradTopColorButton.setSelectedColor(ColorConversion.toAwtColor(p.getGradientTopColor()));
+				gradBottomColorButton.setSelectedColor(ColorConversion.toAwtColor(p.getGradientBottomColor()));
+				smokeColorButton.setSelectedColor(ColorConversion.toAwtColor(p.getSmokeColor()));
+				flameColorButton.setSelectedColor(ColorConversion.toAwtColor(p.getFlameColor()));
 			}
 		});
-		sunLightColorButton.addActionListener(new ColorActionListener(p, "Sunlight"));
-		skyColorButton.addActionListener(new ColorActionListener(p, "SkyColor"));
-		smokeColorButton.addActionListener(new ColorActionListener(p, "SmokeColor"));
-		flameColorButton.addActionListener(new ColorActionListener(p, "FlameColor"));
 
-		addTab(trans.get("PhotoSettingsConfig.tab.orientation"), new JPanel(new MigLayout("fill", "[]100[]5[]")) {
+		addTab(trans.get("PhotoSettingsConfig.tab.orientation"), new JPanel(new MigLayout("fill", "[][][]")) {
 			{
 				// Rocket
 				add(new StyledLabel(trans.get("PhotoSettingsConfig.lbl.rocket"), Style.BOLD), "split, span, gapright para");
@@ -173,28 +102,28 @@ public class PhotoSettingsConfig extends JTabbedPane {
 				DoubleModel pitchModel = new DoubleModel(p, "Pitch", UnitGroup.UNITS_ANGLE);
 				add(new EditableSpinner(pitchModel.getSpinnerModel()), "growx");
 				add(new UnitSelector(pitchModel), "growx");
-				add(new BasicSlider(pitchModel.getSliderModel(0, 2 * Math.PI)), "pushx, left, wrap");
+				add(photoSlider(p, pitchModel.getSliderModel(0, 2 * Math.PI)), "pushx, left, wrap");
 
 				/// Yaw
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.yaw")));
 				DoubleModel yawModel = new DoubleModel(p, "Yaw", UnitGroup.UNITS_ANGLE);
 				add(new EditableSpinner(yawModel.getSpinnerModel()), "growx");
 				add(new UnitSelector(yawModel), "growx");
-				add(new BasicSlider(yawModel.getSliderModel(0, 2 * Math.PI)), "wrap");
+				add(photoSlider(p, yawModel.getSliderModel(0, 2 * Math.PI)), "wrap");
 
 				/// Roll
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.roll")));
 				DoubleModel rollModel = new DoubleModel(p, "Roll", UnitGroup.UNITS_ANGLE);
 				add(new EditableSpinner(rollModel.getSpinnerModel()), "growx");
 				add(new UnitSelector(rollModel), "growx");
-				add(new BasicSlider(rollModel.getSliderModel(0, 2 * Math.PI)), "wrap");
+				add(photoSlider(p, rollModel.getSliderModel(0, 2 * Math.PI)), "wrap");
 
 				/// Advance
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.advance")));
 				DoubleModel advanceModel = new DoubleModel(p, "Advance", UnitGroup.UNITS_LENGTH);
 				add(new EditableSpinner(advanceModel.getSpinnerModel()), "growx");
 				add(new UnitSelector(advanceModel), "growx");
-				add(new BasicSlider(advanceModel.getSliderModel(-document.getRocket().getLength(), document.getRocket().getLength())), "wrap");
+				add(photoSlider(p, advanceModel.getSliderModel(-document.getRocket().getLength(), document.getRocket().getLength())), "wrap");
 
 				// Camera
 				add(new StyledLabel(trans.get("PhotoSettingsConfig.lbl.camera"), Style.BOLD), "split, gapright para, span");
@@ -205,32 +134,32 @@ public class PhotoSettingsConfig extends JTabbedPane {
 				DoubleModel viewAzModel = new DoubleModel(p, "ViewAz", UnitGroup.UNITS_ANGLE);
 				add(new EditableSpinner(viewAzModel.getSpinnerModel()), "growx");
 				add(new UnitSelector(viewAzModel), "growx");
-				add(new BasicSlider(viewAzModel.getSliderModel(0, 2 * Math.PI)), "wrap");
+				add(photoSlider(p, viewAzModel.getSliderModel(0, 2 * Math.PI)), "wrap");
 
 				/// View altitude
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.vAlt")));
-				DoubleModel viewAltModle = new DoubleModel(p, "ViewAlt", UnitGroup.UNITS_ANGLE, -Math.PI / 2, Math.PI / 2);
+				DoubleModel viewAltModle = new DoubleModel(p, "ViewAlt", UnitGroup.UNITS_ANGLE, -Math.PI, Math.PI);
 				add(new EditableSpinner(viewAltModle.getSpinnerModel()), "growx");
 				add(new UnitSelector(viewAltModle), "growx");
-				add(new BasicSlider(viewAltModle.getSliderModel(-Math.PI / 2, Math.PI / 2)), "wrap");
+				add(photoSlider(p, viewAltModle.getSliderModel()), "wrap");
 
 				/// View distance
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.vDist")));
 				DoubleModel viewDistanceModel = new DoubleModel(p, "ViewDistance", UnitGroup.UNITS_LENGTH);
 				add(new EditableSpinner(viewDistanceModel.getSpinnerModel()), "growx");
 				add(new UnitSelector(viewDistanceModel), "growx");
-				add(new BasicSlider(viewDistanceModel.getSliderModel(0, 2 * document.getRocket().getLength())), "wrap");
+				add(photoSlider(p, viewDistanceModel.getSliderModel(0, 2 * document.getRocket().getLength())), "wrap");
 
 				/// FoV
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.fov")));
 				DoubleModel fovModel = new DoubleModel(p, "Fov", UnitGroup.UNITS_ANGLE, Math.PI * 10/180, Math.PI * 160/180);
 				add(new EditableSpinner(fovModel.getSpinnerModel()), "growx");
 				add(new UnitSelector(fovModel), "growx");
-				add(new BasicSlider(fovModel.getSliderModel()), "wrap");
+				add(photoSlider(p, fovModel.getSliderModel()), "wrap");
 			}
 		});
 
-		addTab(trans.get("PhotoSettingsConfig.tab.environment"), new JPanel(new MigLayout("fill", "[]100[]5[]")) {
+		addTab(trans.get("PhotoSettingsConfig.tab.environment"), new JPanel(new MigLayout("fill", "[][][]")) {
 			{
 				// Light
 				add(new StyledLabel(trans.get("PhotoSettingsConfig.lbl.light"), Style.BOLD), "split, span, gapright para");
@@ -240,140 +169,157 @@ public class PhotoSettingsConfig extends JTabbedPane {
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.sun")));
 				add(sunLightColorButton, "wrap");
 
+				/// Light strength
+				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.lightStrength")));
+				DoubleModel lightStrengthModel = new DoubleModel(p, "LightStrength", UnitGroup.UNITS_RELATIVE, 0, 2);
+				add(new EditableSpinner(lightStrengthModel.getSpinnerModel()), "growx, split 2");
+				add(new UnitSelector(lightStrengthModel));
+				add(photoSlider(p, lightStrengthModel.getSliderModel(0, 2)), "pushx, left, wrap");
+
 				/// Ambiance
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.amb")));
 				DoubleModel ambianceModel = new DoubleModel(p, "Ambiance", UnitGroup.UNITS_RELATIVE, 0, 1);
 				add(new EditableSpinner(ambianceModel.getSpinnerModel()), "growx, split 2");
 				add(new UnitSelector(ambianceModel));
-				add(new BasicSlider(ambianceModel.getSliderModel(0, 1)), "pushx, left, wrap");
+				add(photoSlider(p, ambianceModel.getSliderModel(0, 1)), "pushx, left, wrap");
 
 				/// Light azimuth
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.lightAz")));
 				DoubleModel lightAzModel = new DoubleModel(p, "LightAz", UnitGroup.UNITS_ANGLE);
 				add(new EditableSpinner(lightAzModel.getSpinnerModel()), "growx, split 2");
 				add(new UnitSelector(lightAzModel));
-				add(new BasicSlider(lightAzModel.getSliderModel(-Math.PI, Math.PI)), "wrap");
+				add(photoSlider(p, lightAzModel.getSliderModel(-Math.PI, Math.PI)), "wrap");
 
 				/// Light altitude
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.lightAlt")));
 				DoubleModel lightAltModel = new DoubleModel(p, "LightAlt", UnitGroup.UNITS_ANGLE, -Math.PI / 2, Math.PI / 2);
 				add(new EditableSpinner(lightAltModel.getSpinnerModel()), "growx, split 2");
 				add(new UnitSelector(lightAltModel));
-				add(new BasicSlider(lightAltModel.getSliderModel(-Math.PI / 2, Math.PI / 2)), "wrap");
+				add(photoSlider(p, lightAltModel.getSliderModel(-Math.PI / 2, Math.PI / 2)), "wrap");
 
-				// Sky
-				add(new StyledLabel(trans.get("PhotoSettingsConfig.lbl.sky"), Style.BOLD), "split, span, gapright para");
+				// Background
+				add(new StyledLabel(trans.get("PhotoSettingsConfig.lbl.background"), Style.BOLD), "split, span, gapright para");
 				add(new JSeparator(SwingConstants.HORIZONTAL), "wrap, growx");
 
-				/// Sky color
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.skyColor")));
-				add(skyColorButton, "wrap");
+				/// Background type combobox
+				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.backgroundType")));
+				String[] bgTypeLabels = {
+						trans.get("PhotoSettingsConfig.backgroundType.solidColor"),
+						trans.get("PhotoSettingsConfig.backgroundType.gradient"),
+						trans.get("PhotoSettingsConfig.backgroundType.texture")
+				};
+				JComboBox<String> bgTypeCombo = new JComboBox<>(bgTypeLabels);
+				add(bgTypeCombo, "spanx, wrap");
 
-				/// Sky color opacity
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.skyColorOpacity")));
+				/// Card panel
+				CardLayout cardLayout = new CardLayout();
+				JPanel cards = new JPanel(cardLayout);
+
+				// -- Solid color card --
+				JPanel solidCard = new JPanel(new MigLayout("fill, insets 0", "[][][]"));
+				solidCard.add(new JLabel(trans.get("PhotoSettingsConfig.lbl.skyColor")));
+				solidCard.add(skyColorButton, "wrap");
+				solidCard.add(new JLabel(trans.get("PhotoSettingsConfig.lbl.skyColorOpacity")));
 				DoubleModel skyColorOpacityModel = new DoubleModel(p, "SkyColorOpacity", UnitGroup.UNITS_RELATIVE, 0, 1);
 				EditableSpinner skyColorOpacitySpinner = new EditableSpinner(skyColorOpacityModel.getSpinnerModel());
-				add(skyColorOpacitySpinner, "growx, split 2");
+				solidCard.add(skyColorOpacitySpinner, "growx, split 2");
 				UnitSelector skyColorOpacityUnitSelector = new UnitSelector(skyColorOpacityModel);
-				add(skyColorOpacityUnitSelector);
-				BasicSlider skyColorOpacitySlider = new BasicSlider(skyColorOpacityModel.getSliderModel());
-				add(skyColorOpacitySlider, "wrap");
+				solidCard.add(skyColorOpacityUnitSelector);
+				BasicSlider skyColorOpacitySlider = photoSlider(p, skyColorOpacityModel.getSliderModel());
+				solidCard.add(skyColorOpacitySlider, "wrap");
 				p.addChangeListener(skyColorOpacityModel);
 
-				/// Sky image
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.skyImage")));
+				// -- Gradient card --
+				JPanel gradientCard = new JPanel(new MigLayout("fill, insets 0", "[][][]"));
+				gradientCard.add(new JLabel(trans.get("PhotoSettingsConfig.lbl.gradientTopColor")));
+				gradientCard.add(gradTopColorButton, "wrap");
+				gradientCard.add(new JLabel(trans.get("PhotoSettingsConfig.lbl.gradientBottomColor")));
+				gradientCard.add(gradBottomColorButton, "wrap");
 
-				Sky noSky = new Sky() {		// Dummy sky for 'none' selection option
-					@Override
-					public void draw(GL2 gl, TextureCache cache) { }
+				// -- Texture card --
+				JPanel textureCard = new JPanel(new MigLayout("fill, insets 0", "[][][]"));
+				textureCard.add(new JLabel(trans.get("PhotoSettingsConfig.lbl.skyImage")));
+				JComboBox<Sky> skyCombo = new JComboBox<>(new DefaultComboBoxModel<>(
+						new Sky[]{Mountains.instance, Meadow.instance, Storm.instance,
+								Lake.instance, Orbit.instance, Miramar.instance}));
+				textureCard.add(skyCombo, "spanx, wrap");
 
-					@Override
-					public String toString() {
-						return trans.get("DecalModel.lbl.select");
-					}
-				};
-				add(new JComboBox<>(new DefaultComboBoxModel<>(new Sky[]{noSky, Mountains.instance, Meadow.instance,
-						Storm.instance, Lake.instance, Orbit.instance, Miramar.instance}) {
-				}) {
-					{
-						addActionListener(new ActionListener() {
-							@Override
-							public void actionPerformed(ActionEvent e) {
-								@SuppressWarnings("unchecked")
-								Object s = ((JComboBox<Sky>) e.getSource()).getSelectedItem();
-								if (s instanceof Sky && s != noSky) {
-									p.setSky((Sky) s);
-									skyColorButton.setEnabled(false);
-									skyColorOpacitySpinner.setEnabled(false);
-									skyColorOpacityUnitSelector.setEnabled(false);
-									skyColorOpacitySlider.setEnabled(false);
-								} else if (s == noSky) {
-									p.setSky(null);
-									skyColorButton.setEnabled(true);
-									skyColorOpacitySpinner.setEnabled(true);
-									skyColorOpacityUnitSelector.setEnabled(true);
-									skyColorOpacitySlider.setEnabled(true);
-								}
-							}
-						});
-
-						if (p.getSky() != null) {
-							setSelectedItem(p.getSky());
-						} else {
-							setSelectedItem(noSky);
-						}
-					}
-				}, "spanx, wrap");
-
-				/// Image credit
 				final JLabel creditLabel = new JLabel(trans.get("PhotoSettingsConfig.lbl.skyCredit"));
-				add(creditLabel);
-
+				textureCard.add(creditLabel);
 				final JTextArea credit = new JTextArea();
 				credit.setEditable(false);
 				credit.setCursor(null);
 				credit.setOpaque(false);
 				credit.setFocusable(false);
 				credit.setFont(creditLabel.getFont());
-				add(credit, "spanx");
+				textureCard.add(credit, "spanx");
 
-				final StateChangeListener skyChange = new StateChangeListener() {
-					@Override
-					public void stateChanged(EventObject e) {
-						if (p.getSky() instanceof Sky.Credit) {
-							credit.setText(((Credit) p.getSky()).getCredit());
-						} else {
-							credit.setText("");
-						}
+				skyCombo.addActionListener(e -> {
+					Sky selected = (Sky) skyCombo.getSelectedItem();
+					p.setSky(selected);
+					if (selected instanceof Sky.Credit) {
+						credit.setText(((Credit) selected).getCredit());
+					} else {
+						credit.setText("");
 					}
-				};
-				p.addChangeListener(skyChange);
+				});
+				// Initialize sky combo and credit
+				if (p.getSky() != null) {
+					skyCombo.setSelectedItem(p.getSky());
+				} else {
+					skyCombo.setSelectedIndex(0);
+					p.setSky((Sky) skyCombo.getSelectedItem());
+				}
+				if (p.getSky() instanceof Sky.Credit) {
+					credit.setText(((Credit) p.getSky()).getCredit());
+				}
 
-				skyChange.stateChanged(null);
+				cards.add(solidCard, PhotoSettings.BackgroundType.SOLID_COLOR.name());
+				cards.add(gradientCard, PhotoSettings.BackgroundType.GRADIENT.name());
+				cards.add(textureCard, PhotoSettings.BackgroundType.TEXTURE.name());
+				add(cards, "spanx, wrap");
+
+				// Initialize combobox selection from current setting
+				bgTypeCombo.setSelectedIndex(p.getBackgroundType().ordinal());
+				cardLayout.show(cards, p.getBackgroundType().name());
+
+				bgTypeCombo.addActionListener(e -> {
+					PhotoSettings.BackgroundType type = PhotoSettings.BackgroundType.values()[bgTypeCombo.getSelectedIndex()];
+					p.setBackgroundType(type);
+					cardLayout.show(cards, type.name());
+				});
 
 			}
 		});
 
-		addTab(trans.get("PhotoSettingsConfig.tab.effects"), new JPanel(new MigLayout("fill", "[]100[]5[]")) {
+		addTab(trans.get("PhotoSettingsConfig.tab.effects"), new JPanel(new MigLayout("fill", "[][][]")) {
 			{
+				StyledLabel noMotorsInfo = new StyledLabel(
+						trans.get("PhotoSettingsConfig.lbl.effectsDisabledNoMotors"), -1, Style.ITALIC);
+				noMotorsInfo.setFontColor(GUIUtil.getUITheme().getInformationColor());
+				add(noMotorsInfo, "spanx, growx, wrap para");
+
 				// Smoke & Flame
 				add(new StyledLabel(trans.get("PhotoSettingsConfig.lbl.smokeFlame"), Style.BOLD), "split, span, gapright para");
 				add(new JSeparator(SwingConstants.HORIZONTAL), "wrap, growx");
 
 				/// Smoke
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.smoke")));
+				JLabel smokeLabel = new JLabel(trans.get("PhotoSettingsConfig.lbl.smoke"));
+				add(smokeLabel);
 				BooleanModel smokeModel = new BooleanModel(p, "Smoke");
-				add(new JCheckBox(smokeModel), "split 2, spanx");
+				JCheckBox smokeCheck = new JCheckBox(smokeModel);
+				add(smokeCheck, "split 2, spanx");
 
 				add(smokeColorButton, "wrap");
 				smokeModel.addEnableComponent(smokeColorButton);
 
 				/// Smoke opacity
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.smokeOpacity")));
+				JLabel smokeOpacityLabel = new JLabel(trans.get("PhotoSettingsConfig.lbl.smokeOpacity"));
+				add(smokeOpacityLabel);
 				DoubleModel smokeOpacityModel = new DoubleModel(p, "SmokeOpacity", UnitGroup.UNITS_RELATIVE, 0, 1);
 				EditableSpinner opacitySpinner = new EditableSpinner(smokeOpacityModel.getSpinnerModel());
 				UnitSelector opacitySelector = new UnitSelector(smokeOpacityModel);
-				BasicSlider opacitySlider = new BasicSlider(smokeOpacityModel.getSliderModel(0, 1));
+				BasicSlider opacitySlider = photoSlider(p, smokeOpacityModel.getSliderModel(0, 1));
 				add(opacitySpinner, "growx");
 				add(opacitySelector);
 				add(opacitySlider, "wrap");
@@ -382,38 +328,43 @@ public class PhotoSettingsConfig extends JTabbedPane {
 				smokeModel.addEnableComponent(opacitySlider);
 
 				/// Flame
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.flame")));
+				JLabel flameLabel = new JLabel(trans.get("PhotoSettingsConfig.lbl.flame"));
+				add(flameLabel);
 				BooleanModel fireModel = new BooleanModel(p, "Flame");
-				add(new JCheckBox(fireModel), "split 2, spanx");
+				JCheckBox flameCheck = new JCheckBox(fireModel);
+				add(flameCheck, "split 2, spanx");
 
 				add(flameColorButton, "wrap");
 				fireModel.addEnableComponent(flameColorButton);
 
 				/// Flame aspect ratio
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.flameAspect")));
+				JLabel flameAspectLabel = new JLabel(trans.get("PhotoSettingsConfig.lbl.flameAspect"));
+				add(flameAspectLabel);
 				DoubleModel flameAspectModel = new DoubleModel(p, "FlameAspectRatio", 100, UnitGroup.UNITS_NONE, 25,
 						250);
 				EditableSpinner flameAspectSpinner = new EditableSpinner(flameAspectModel.getSpinnerModel());
-				BasicSlider flameAspectSlider = new BasicSlider(flameAspectModel.getSliderModel(25, 250));
+				BasicSlider flameAspectSlider = photoSlider(p, flameAspectModel.getSliderModel(25, 250));
 				add(flameAspectSpinner, "growx");
 				add(flameAspectSlider, "skip 1, wrap");
 				fireModel.addEnableComponent(flameAspectSpinner);
 				fireModel.addEnableComponent(flameAspectSlider);
 
 				/// Sparks
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.sparks")));
+				JLabel sparksLabel = new JLabel(trans.get("PhotoSettingsConfig.lbl.sparks"));
+				add(sparksLabel);
 				BooleanModel sparksModel = new BooleanModel(p, "Sparks");
 				JCheckBox sparksCheck = new JCheckBox(sparksModel);
 				add(sparksCheck, "wrap");
 				fireModel.addEnableComponent(sparksCheck);
 
 				/// Sparks concentration
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.sparkConcentration")));
+				JLabel sparkConcentrationLabel = new JLabel(trans.get("PhotoSettingsConfig.lbl.sparkConcentration"));
+				add(sparkConcentrationLabel);
 				DoubleModel sparkConcentrationModel = new DoubleModel(p, "SparkConcentration",
 						UnitGroup.UNITS_RELATIVE, 0, 1);
 				EditableSpinner sparkConcentrationSpinner = new EditableSpinner(sparkConcentrationModel.getSpinnerModel());
 				UnitSelector sparkConcentrationSelector = new UnitSelector(sparkConcentrationModel);
-				BasicSlider sparkConcentrationSlider = new BasicSlider(sparkConcentrationModel.getSliderModel(0, 1));
+				BasicSlider sparkConcentrationSlider = photoSlider(p, sparkConcentrationModel.getSliderModel(0, 1));
 				add(sparkConcentrationSpinner, "growx");
 				add(sparkConcentrationSelector);
 				add(sparkConcentrationSlider, "wrap");
@@ -422,11 +373,12 @@ public class PhotoSettingsConfig extends JTabbedPane {
 				sparksModel.addEnableComponent(sparkConcentrationSlider);
 
 				/// Spark weight
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.sparkWeight")));
+				JLabel sparkWeightLabel = new JLabel(trans.get("PhotoSettingsConfig.lbl.sparkWeight"));
+				add(sparkWeightLabel);
 				DoubleModel sparkWeightModel = new DoubleModel(p, "SparkWeight", UnitGroup.UNITS_RELATIVE, 0, 1);
 				EditableSpinner sparkWeightSpinner = new EditableSpinner(sparkWeightModel.getSpinnerModel());
 				UnitSelector sparkWeightSelector = new UnitSelector(sparkWeightModel);
-				BasicSlider sparkWeightSlider = new BasicSlider(sparkWeightModel.getSliderModel(0, 1));
+				BasicSlider sparkWeightSlider = photoSlider(p, sparkWeightModel.getSliderModel(0, 1));
 				add(sparkWeightSpinner, "growx");
 				add(sparkWeightSelector);
 				add(sparkWeightSlider, "wrap");
@@ -435,10 +387,13 @@ public class PhotoSettingsConfig extends JTabbedPane {
 				sparksModel.addEnableComponent(sparkWeightSlider);
 
 				/// Exhaust scale
-				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.exhaustScale")));
+				JLabel exhaustScaleLabel = new JLabel(trans.get("PhotoSettingsConfig.lbl.exhaustScale"));
+				add(exhaustScaleLabel);
 				DoubleModel exhaustScaleModel = new DoubleModel(p, "ExhaustScale", 100, UnitGroup.UNITS_NONE, 0, 1000);
-				add(new EditableSpinner(exhaustScaleModel.getSpinnerModel()), "growx");
-				add(new BasicSlider(exhaustScaleModel.getSliderModel(0, 1000)), "skip 1, wrap");
+				EditableSpinner exhaustScaleSpinner = new EditableSpinner(exhaustScaleModel.getSpinnerModel());
+				BasicSlider exhaustScaleSlider = photoSlider(p, exhaustScaleModel.getSliderModel(0, 1000));
+				add(exhaustScaleSpinner, "growx");
+				add(exhaustScaleSlider, "skip 1, wrap");
 
 				// Effects
 				add(new StyledLabel(trans.get("PhotoSettingsConfig.lbl.effects"), Style.BOLD), "split, span, gapright para");
@@ -446,9 +401,119 @@ public class PhotoSettingsConfig extends JTabbedPane {
 
 				/// Speed
 				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.speed")));
-				add(new JCheckBox(new BooleanModel(p, "MotionBlurred")), "wrap");
+				BooleanModel speedModel = new BooleanModel(p, "MotionBlurred");
+				add(new JCheckBox(speedModel), "wrap");
+
+				/// Motion blur amount
+				add(new JLabel(trans.get("PhotoSettingsConfig.lbl.motionBlurAmount")));
+				DoubleModel motionBlurAmountModel = new DoubleModel(p, "MotionBlurAmount", UnitGroup.UNITS_NONE, 0, 20);
+				EditableSpinner motionBlurAmountSpinner = new EditableSpinner(motionBlurAmountModel.getSpinnerModel());
+				BasicSlider motionBlurAmountSlider = photoSlider(p, motionBlurAmountModel.getSliderModel(0, 20));
+				add(motionBlurAmountSpinner, "growx");
+				add(motionBlurAmountSlider, "skip 1, wrap");
+				speedModel.addEnableComponent(motionBlurAmountSpinner);
+				speedModel.addEnableComponent(motionBlurAmountSlider);
+
+				Runnable refreshMotorEffectsAvailability = () -> updateMotorEffectsAvailability(document, p,
+						noMotorsInfo,
+						smokeLabel, smokeCheck, smokeColorButton, smokeOpacityLabel, opacitySpinner, opacitySelector, opacitySlider,
+						flameLabel, flameCheck, flameColorButton, flameAspectLabel, flameAspectSpinner, flameAspectSlider,
+						sparksLabel, sparksCheck, sparkConcentrationLabel, sparkConcentrationSpinner, sparkConcentrationSelector,
+						sparkConcentrationSlider, sparkWeightLabel, sparkWeightSpinner, sparkWeightSelector, sparkWeightSlider,
+						exhaustScaleLabel, exhaustScaleSpinner, exhaustScaleSlider);
+				p.addChangeListener(e -> refreshMotorEffectsAvailability.run());
+				document.getRocket().addChangeListener(e -> SwingUtilities.invokeLater(refreshMotorEffectsAvailability));
+				refreshMotorEffectsAvailability.run();
 			}
 		});
 
+	}
+
+	private void updateMotorEffectsAvailability(OpenRocketDocument document, PhotoSettings settings,
+			StyledLabel noMotorsInfo,
+			JComponent smokeLabel, JCheckBox smokeCheck, JComponent smokeColorButton, JComponent smokeOpacityLabel,
+			JComponent opacitySpinner, JComponent opacitySelector, JComponent opacitySlider,
+			JComponent flameLabel, JCheckBox flameCheck, JComponent flameColorButton, JComponent flameAspectLabel,
+			JComponent flameAspectSpinner, JComponent flameAspectSlider,
+			JComponent sparksLabel, JCheckBox sparksCheck, JComponent sparkConcentrationLabel,
+			JComponent sparkConcentrationSpinner, JComponent sparkConcentrationSelector, JComponent sparkConcentrationSlider,
+			JComponent sparkWeightLabel, JComponent sparkWeightSpinner, JComponent sparkWeightSelector,
+			JComponent sparkWeightSlider,
+			JComponent exhaustScaleLabel, JComponent exhaustScaleSpinner, JComponent exhaustScaleSlider) {
+		boolean motorsAvailable = hasMotorsInSelectedConfiguration(document);
+		boolean smokeEnabled = motorsAvailable && settings.isSmoke();
+		boolean flameEnabled = motorsAvailable && settings.isFlame();
+		boolean sparksAvailable = motorsAvailable && settings.isFlame();
+		boolean sparksEnabled = motorsAvailable && settings.isSparks();
+
+		noMotorsInfo.setVisible(!motorsAvailable);
+
+		smokeLabel.setEnabled(motorsAvailable);
+		smokeCheck.setEnabled(motorsAvailable);
+		smokeColorButton.setEnabled(smokeEnabled);
+		smokeOpacityLabel.setEnabled(smokeEnabled);
+		opacitySpinner.setEnabled(smokeEnabled);
+		opacitySelector.setEnabled(smokeEnabled);
+		opacitySlider.setEnabled(smokeEnabled);
+
+		flameLabel.setEnabled(motorsAvailable);
+		flameCheck.setEnabled(motorsAvailable);
+		flameColorButton.setEnabled(flameEnabled);
+		flameAspectLabel.setEnabled(flameEnabled);
+		flameAspectSpinner.setEnabled(flameEnabled);
+		flameAspectSlider.setEnabled(flameEnabled);
+
+		sparksLabel.setEnabled(sparksAvailable);
+		sparksCheck.setEnabled(sparksAvailable);
+		sparkConcentrationLabel.setEnabled(sparksEnabled);
+		sparkConcentrationSpinner.setEnabled(sparksEnabled);
+		sparkConcentrationSelector.setEnabled(sparksEnabled);
+		sparkConcentrationSlider.setEnabled(sparksEnabled);
+		sparkWeightLabel.setEnabled(sparksEnabled);
+		sparkWeightSpinner.setEnabled(sparksEnabled);
+		sparkWeightSelector.setEnabled(sparksEnabled);
+		sparkWeightSlider.setEnabled(sparksEnabled);
+
+		exhaustScaleLabel.setEnabled(motorsAvailable);
+		exhaustScaleSpinner.setEnabled(motorsAvailable);
+		exhaustScaleSlider.setEnabled(motorsAvailable);
+	}
+
+	private boolean hasMotorsInSelectedConfiguration(OpenRocketDocument document) {
+		return document != null
+				&& document.getSelectedConfiguration() != null
+				&& document.getSelectedConfiguration().hasMotors();
+	}
+
+	/**
+	 * Creates a {@link BasicSlider} that defers GL work until mouse release.
+	 * While dragging, intermediate value changes are coalesced: only the final
+	 * position (mouse-up) triggers a render, eliminating per-pixel re-renders.
+	 */
+	private BasicSlider photoSlider(PhotoSettings settings, BoundedRangeModel model) {
+		BasicSlider slider = new BasicSlider(model);
+		slider.addMouseListener(new MouseAdapter() {
+			@Override
+			public void mousePressed(MouseEvent e) {
+				settings.setAdjusting(true);
+			}
+
+			@Override
+			public void mouseReleased(MouseEvent e) {
+				settings.setAdjusting(false);
+			}
+		});
+		return slider;
+	}
+
+	private ColorChooserButton createColorButton(Supplier<ORColor> getter, Consumer<ORColor> setter) {
+		ColorChooserButton button = new ColorChooserButton(ColorConversion.toAwtColor(getter.get()));
+		button.addColorPropertyChangeListener(e -> {
+			Color color = button.getSelectedColor();
+			if (color != null) {
+				setter.accept(ColorConversion.fromAwtColor(color));
+			}
+		});
+		return button;
 	}
 }
